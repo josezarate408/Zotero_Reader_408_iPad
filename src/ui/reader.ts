@@ -198,6 +198,7 @@ export async function openReader(
 
   const cleanup = () => {
     document.removeEventListener("selectionchange", onSelection);
+    scroller.removeEventListener("touchend", onLift);
     closeRing();
     closeCards();
     rail?.destroy();
@@ -312,6 +313,19 @@ export async function openReader(
     }, 280);
   }
   document.addEventListener("selectionchange", onSelection);
+  // Lifting the finger after selecting: show the ring straight away instead
+  // of waiting for the selection to settle.
+  const onLift = (event: Event) => {
+    if (ring?.contains(event.target as Node)) return;
+    setTimeout(() => {
+      if (view.penDrawing) return;
+      const selected = view.selection();
+      if (!selected) return;
+      window.clearTimeout(selectionTimer);
+      openRing(selected);
+    }, 60);
+  };
+  scroller.addEventListener("touchend", onLift);
   view.onPenSelection = () => {
     window.clearTimeout(selectionTimer);
     const selected = view.selection();
@@ -363,15 +377,47 @@ export async function openReader(
     ring = el;
   };
 
+  // A highlight shows the moment a color is tapped; saving to Zotero
+  // happens behind it, and it is taken away again if the save fails.
+  let pendingCount = 0;
+  const showNow = (mark: Mark) => {
+    annotations.push(mark);
+    view.setMarks(annotations, [mark.pageIndex]);
+    rail?.setMarks(annotations);
+  };
+  const settle = (tempKey: string, saved: Item | undefined) => {
+    const mark = annotations.find((m) => m.key === tempKey);
+    if (!mark) return;
+    if (saved) {
+      versions.set(saved.key, saved.version);
+      mark.key = saved.key;
+    } else {
+      annotations = annotations.filter((m) => m !== mark);
+      view.setMarks(annotations, [mark.pageIndex]);
+      rail?.setMarks(annotations);
+    }
+  };
+
   const choose = async (id: string, selected: Selected) => {
     closeRing();
     window.getSelection()?.removeAllRanges();
     const color = COLORS.find((c) => c.id === id)!.color;
+    const tempKey = `pending:${++pendingCount}`;
     try {
       if (id === "note") {
         const text = await askNote();
         if (text === undefined) return;
         const top = Math.max(...selected.rects.map((r) => r[3]));
+        const rects = [[10, top - 22, 32, top]];
+        showNow({
+          key: tempKey,
+          type: "note",
+          color,
+          pageIndex: selected.pageIndex,
+          rects,
+          text: "",
+          comment: text,
+        });
         const saved = await createItem({
           itemType: "annotation",
           parentItem: paper.attachment.key,
@@ -382,13 +428,38 @@ export async function openReader(
           annotationSortIndex: selected.sortIndex,
           annotationPosition: JSON.stringify({
             pageIndex: selected.pageIndex,
-            rects: [[10, top - 22, 32, top]],
+            rects,
           }),
           tags: [],
-        } as never);
-        addMark(saved);
+        } as never).catch((error) => {
+          settle(tempKey, undefined);
+          throw error;
+        });
+        settle(tempKey, saved);
         return toast("Sticky note saved to Zotero");
       }
+      showNow({
+        key: tempKey,
+        type: "highlight",
+        color,
+        pageIndex: selected.pageIndex,
+        rects: selected.rects,
+        text: selected.text,
+        comment: "",
+      });
+      const isWord = id === "word" && isTerm(selected.text);
+      if (isWord)
+        // A word to remember: start looking it up while the highlight saves.
+        showCard({
+          view,
+          target: selected,
+          mode: "define",
+          title,
+          onSettings: openSettings,
+        });
+      const definition = isWord
+        ? defineWord(view, selected, title).catch(() => undefined)
+        : undefined;
       const saved = await createItem({
         itemType: "annotation",
         parentItem: paper.attachment.key,
@@ -403,47 +474,31 @@ export async function openReader(
           rects: selected.rects,
         }),
         tags: [],
-      } as never);
-      addMark(saved);
+      } as never).catch((error) => {
+        settle(tempKey, undefined);
+        throw error;
+      });
+      settle(tempKey, saved);
       toast(`${labelOf(color)} highlight saved to Zotero`);
-      if (id === "word" && isTerm(selected.text)) {
-        // A word to remember: look it up and keep the definition on it.
-        showCard({
-          view,
-          target: selected,
-          mode: "define",
-          title,
-          onSettings: openSettings,
-        });
+      const d = await definition;
+      if (d) {
+        // Keep the definition on the highlight, as on the Mac.
         try {
-          const d = await defineWord(view, selected, title);
           const comment = definitionComment(d);
           const version = await updateItem(
             saved.key,
             versions.get(saved.key) ?? saved.version,
-            {
-              annotationComment: comment,
-            },
+            { annotationComment: comment },
           );
           versions.set(saved.key, version);
           const mark = annotations.find((m) => m.key === saved.key);
           if (mark) mark.comment = comment;
         } catch {
-          /* The card shows any problem; the highlight is kept. */
+          /* The card shows the definition; the highlight is kept. */
         }
       }
     } catch (error) {
-      toast(errorText(error));
-    }
-  };
-
-  const addMark = (item: Item) => {
-    versions.set(item.key, item.version);
-    const mark = toMark(item);
-    if (mark) {
-      annotations.push(mark);
-      view.setMarks(annotations);
-      rail?.setMarks(annotations);
+      toast(`Not saved: ${errorText(error)}`);
     }
   };
 
@@ -503,11 +558,13 @@ export async function openReader(
         "Delete",
         async () => {
           done();
+          if (mark.key.startsWith("pending:"))
+            return toast("Still saving this highlight. Try again in a moment.");
           if (!confirm("Delete this highlight from Zotero?")) return;
           try {
             await deleteItem(mark.key, versions.get(mark.key) ?? 0);
             annotations = annotations.filter((m) => m.key !== mark.key);
-            view.setMarks(annotations);
+            view.setMarks(annotations, [mark.pageIndex]);
             rail?.setMarks(annotations);
             toast("Deleted");
           } catch (error) {

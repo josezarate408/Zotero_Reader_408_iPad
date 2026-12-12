@@ -302,8 +302,17 @@ export class PDFView {
     return p.drawing;
   }
 
-  setMarks(marks: Mark[]): void {
+  /**
+   * Shows these highlights. With `pages`, only those pages are redrawn,
+   * so adding one highlight to a long book stays instant.
+   */
+  setMarks(marks: Mark[], pages?: number[]): void {
     this.marks = marks;
+    if (pages) {
+      for (const i of new Set(pages))
+        if (this.pages[i]) this.drawMarks(this.pages[i]);
+      return;
+    }
     for (const p of this.pages) this.drawMarks(p);
   }
 
@@ -519,6 +528,17 @@ export class PDFView {
       this.pen = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
       this.scroller.classList.add("pen-drawing");
     });
+    // The Pencil reports up to 240 moves a second; the selection only needs
+    // updating once per screen refresh, from the latest point.
+    let penFrame = 0;
+    let penPoint = { x: 0, y: 0 };
+    const extend = () => {
+      penFrame = 0;
+      const pen = this.pen;
+      if (!pen?.anchor) return;
+      const end = caretAt(penPoint.x, penPoint.y, "end");
+      if (end) selectBetween(pen.anchor, end);
+    };
     this.scroller.addEventListener("pointermove", (e) => {
       const pen = this.pen;
       if (!pen || e.pointerId !== pen.id) return;
@@ -528,12 +548,20 @@ export class PDFView {
         pen.moved = true;
         pen.anchor = caretAt(pen.x, pen.y, "start");
       }
-      const end = caretAt(e.clientX, e.clientY, "end");
-      if (pen.anchor && end) selectBetween(pen.anchor, end);
+      penPoint = { x: e.clientX, y: e.clientY };
+      if (!penFrame) penFrame = requestAnimationFrame(extend);
     });
     const finish = (e: PointerEvent) => {
       const pen = this.pen;
       if (!pen || e.pointerId !== pen.id) return;
+      if (penFrame) {
+        // Apply the last movement before finishing.
+        cancelAnimationFrame(penFrame);
+        if (pen.moved) {
+          penPoint = { x: e.clientX, y: e.clientY };
+          extend();
+        }
+      }
       this.pen = undefined;
       this.scroller.classList.remove("pen-drawing");
       if (e.type === "pointercancel") return;

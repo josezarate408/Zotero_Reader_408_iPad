@@ -45,11 +45,38 @@ async function context(view: PDFView, target: Target) {
 }
 
 /** Asks for a definition of a purple word (used when saving one, too). */
-export async function defineWord(
+/**
+ * Looks a word up once: the card and the saved comment for a new purple
+ * highlight share the same request. Closing the card stops waiting for it
+ * but lets the lookup finish for the comment.
+ */
+const lookups = new Map<string, Promise<Definition>>();
+export function defineWord(
   view: PDFView,
   target: Target,
   title: string,
   signal?: AbortSignal,
+): Promise<Definition> {
+  const key = `${target.pageIndex}:${target.text}`;
+  let shared = lookups.get(key);
+  if (!shared) {
+    shared = lookUp(view, target, title);
+    lookups.set(key, shared);
+    shared.catch(() => lookups.delete(key));
+  }
+  if (!signal) return shared;
+  return new Promise((resolve, reject) => {
+    signal.addEventListener("abort", () =>
+      reject(new DOMException("Closed", "AbortError")),
+    );
+    shared.then(resolve, reject);
+  });
+}
+
+async function lookUp(
+  view: PDFView,
+  target: Target,
+  title: string,
 ): Promise<Definition> {
   const { blocks, block } = await context(view, target);
   const term = termOf(target.text);
@@ -67,7 +94,7 @@ export async function defineWord(
         }),
       },
     ],
-    { json: true, maxTokens: 600, signal },
+    { json: true, maxTokens: 600 },
   );
   return validateDefinition(parseJSONObject(reply));
 }
