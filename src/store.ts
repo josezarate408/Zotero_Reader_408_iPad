@@ -165,6 +165,14 @@ export function keepSummary<T>(
   write(`summaries.${attachmentKey}`, JSON.stringify(all));
 }
 
+/** Changes to Zotero made offline, waiting to be sent (oldest first). */
+export function outboxText(): string {
+  return get("outbox");
+}
+export function setOutboxText(text: string): void {
+  write("outbox", text);
+}
+
 /** Papers opened on this iPad, newest first (keys of parent items). */
 export function recentPapers(): string[] {
   try {

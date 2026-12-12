@@ -32,6 +32,7 @@ import {
   shortCitation,
   updateItem,
   saveSyncedPage,
+  waitingKey,
   syncedPage,
   ZoteroError,
   type Item,
@@ -430,6 +431,27 @@ export async function openReader(
   let rail: Rail | undefined;
   let annotations: Mark[] = [];
   const versions = new Map<string, number>();
+  // Highlights made offline get their real Zotero keys once sent.
+  const onSynced = (event: Event) => {
+    const real = (
+      event as CustomEvent<{
+        realKeys: Record<string, { key: string; version: number }>;
+      }>
+    ).detail.realKeys;
+    let changed = false;
+    for (const mark of annotations) {
+      const found = real[mark.key];
+      if (!found) continue;
+      mark.key = found.key;
+      versions.set(found.key, found.version);
+      changed = true;
+    }
+    if (changed) {
+      view.setMarks(annotations);
+      rail?.setMarks(annotations);
+    }
+  };
+  window.addEventListener("zotero-synced", onSynced);
 
   // ---- Reading position shared with Zotero on the Mac ----
   let syncTimer: number | undefined;
@@ -487,6 +509,7 @@ export async function openReader(
   const cleanup = () => {
     flushPageSync();
     closeSearch();
+    window.removeEventListener("zotero-synced", onSynced);
     document.removeEventListener("keydown", onKey);
     document.removeEventListener("visibilitychange", onHide);
     document.removeEventListener("selectionchange", onSelection);
@@ -734,7 +757,11 @@ export async function openReader(
           throw error;
         });
         settle(tempKey, saved);
-        return toast("Sticky note saved to Zotero");
+        return toast(
+          waitingKey(saved.key)
+            ? "No internet: sticky note kept on this iPad. It goes to Zotero when you're back online."
+            : "Sticky note saved to Zotero",
+        );
       }
       showNow({
         key: tempKey,
@@ -777,7 +804,11 @@ export async function openReader(
         throw error;
       });
       settle(tempKey, saved);
-      toast(`${labelOf(color)} highlight saved to Zotero`);
+      toast(
+        waitingKey(saved.key)
+          ? `No internet: ${(labelOf(color) ?? "the").toLowerCase()} highlight kept on this iPad. It goes to Zotero when you're back online.`
+          : `${labelOf(color)} highlight saved to Zotero`,
+      );
       const d = await definition;
       if (d) {
         // Keep the definition on the highlight, as on the Mac.

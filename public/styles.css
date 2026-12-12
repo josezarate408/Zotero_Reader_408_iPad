@@ -1394,3 +1394,22 @@ button.link {
   align-items: center;
   gap: 12px;
 }
+
+/* ---- Offline ---- */
+.net-chip {
+  position: fixed;
+  left: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 60;
+  padding: 6px 12px;
+  border-radius: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #2ea8e5;
+  color: #fff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+  pointer-events: none;
+}
+.net-chip.off {
+  background: #555;
+}

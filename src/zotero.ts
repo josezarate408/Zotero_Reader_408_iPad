@@ -2,7 +2,13 @@
  * The Zotero Web API (v3), called straight from the browser with the
  * reader's own API key. Only the personal library ("My Library") is used.
  */
-import { zoteroAccount, type ZoteroAccount } from "./store";
+import { keepResponse, keptResponse } from "./offline";
+import {
+  outboxText,
+  setOutboxText,
+  zoteroAccount,
+  type ZoteroAccount,
+} from "./store";
 
 const API = "https://api.zotero.org";
 
@@ -10,6 +16,8 @@ export class ZoteroError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    /** True when Zotero could not be reached at all (no internet). */
+    readonly offline = false,
   ) {
     super(message);
   }
@@ -72,10 +80,11 @@ async function request(
   } = {},
 ): Promise<Response> {
   const key = options.key ?? account().key;
+  const method = options.method ?? "GET";
   let response: Response;
   try {
     response = await fetch(API + path, {
-      method: options.method ?? "GET",
+      method,
       headers: {
         "Zotero-API-Key": key,
         "Zotero-API-Version": "3",
@@ -88,12 +97,26 @@ async function request(
         options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
   } catch {
+    // Offline: what Zotero answered last time, kept on this iPad.
+    const kept = method === "GET" ? await keptResponse(path) : undefined;
+    if (kept) {
+      window.dispatchEvent(new Event("zotero-offline"));
+      return kept;
+    }
     throw new ZoteroError(
       "Could not reach Zotero. Check your internet connection.",
+      undefined,
+      true,
     );
   }
   if (!response.ok)
     throw new ZoteroError(describe(response.status), response.status);
+  if (
+    method === "GET" &&
+    !path.startsWith("/keys/") &&
+    (response.headers.get("Content-Type") ?? "").includes("json")
+  )
+    void keepResponse(path, response.clone());
   return response;
 }
 
@@ -236,7 +259,7 @@ function writeToken(): string {
 }
 
 /** Creates one item and returns it as Zotero saved it. */
-export async function createItem(data: Partial<ItemData>): Promise<Item> {
+async function postItem(data: Partial<ItemData>): Promise<Item> {
   if (!account().canWrite)
     throw new ZoteroError(
       "Your Zotero API key is read-only. Create a key with “Allow write access” to save highlights.",
@@ -259,7 +282,7 @@ export async function createItem(data: Partial<ItemData>): Promise<Item> {
 }
 
 /** Changes some fields of an item; returns its new version. */
-export async function updateItem(
+async function patchItem(
   key: string,
   version: number,
   changes: Partial<ItemData>,
@@ -287,7 +310,7 @@ export function shortCitation(data: ItemData): string {
   return [who, year].filter(Boolean).join(" ");
 }
 
-export async function deleteItem(key: string, version: number): Promise<void> {
+async function removeItem(key: string, version: number): Promise<void> {
   await request(`${user()}/items/${key}`, {
     method: "DELETE",
     headers: { "If-Unmodified-Since-Version": String(version) },
@@ -345,4 +368,174 @@ export async function saveSyncedPage(
     if (error instanceof ZoteroError && error.status === 412) return put();
     throw error;
   }
+}
+
+/** Stand-in keys already sent, and the keys Zotero gave them. */
+const sentKeys = new Map<string, string>();
+
+// ---- Highlights made offline ----
+//
+// When Zotero can't be reached, a new highlight gets a stand-in key that
+// starts with "O" (a letter Zotero never uses in keys) and the change waits
+// in an outbox on this iPad. Later changes to it are folded into the
+// waiting one. When the iPad is back online the outbox is sent in order,
+// and the "zotero-synced" event tells open screens the real keys.
+
+type Change =
+  | { op: "create"; temp: string; data: Partial<ItemData> }
+  | { op: "update"; key: string; version: number; changes: Partial<ItemData> }
+  | { op: "delete"; key: string; version: number };
+
+function outbox(): Change[] {
+  try {
+    const list = JSON.parse(outboxText() || "[]");
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+function saveOutbox(list: Change[]): void {
+  setOutboxText(list.length ? JSON.stringify(list) : "");
+  window.dispatchEvent(new Event("zotero-outbox"));
+}
+/** How many changes are waiting to be sent to Zotero. */
+export function waitingChanges(): number {
+  return outbox().length;
+}
+
+const isTemp = (key: string) => key.startsWith("O");
+/** True for a highlight made offline that hasn't reached Zotero yet. */
+export const waitingKey = (key: string) => isTemp(key) && !sentKeys.has(key);
+
+/** A change with a version Zotero says is old is retried once, on the latest. */
+async function withLatest<T>(
+  key: string,
+  version: number,
+  send: (version: number) => Promise<T>,
+): Promise<T> {
+  try {
+    return await send(version);
+  } catch (error) {
+    if (!(error instanceof ZoteroError && error.status === 412)) throw error;
+    const latest = await currentVersion(key);
+    if (latest === undefined) throw error;
+    return send(latest);
+  }
+}
+const tempKey = () =>
+  "O" +
+  Array.from(crypto.getRandomValues(new Uint8Array(7)), (b) =>
+    "23456789ABCDEFGHIJKLMNPQRSTUVWXYZ".charAt(b % 32),
+  ).join("");
+const offline = (error: unknown) =>
+  error instanceof ZoteroError && error.offline;
+
+/** Creates one item; offline, keeps it to send later. */
+export async function createItem(data: Partial<ItemData>): Promise<Item> {
+  try {
+    return await postItem(data);
+  } catch (error) {
+    if (!offline(error)) throw error;
+    const temp = tempKey();
+    saveOutbox([...outbox(), { op: "create", temp, data }]);
+    return { key: temp, version: 0, data: { ...data, key: temp } } as Item;
+  }
+}
+
+/** Changes some fields of an item; returns its new version. */
+export async function updateItem(
+  key: string,
+  version: number,
+  changes: Partial<ItemData>,
+): Promise<number> {
+  if (isTemp(key) && sentKeys.has(key)) key = sentKeys.get(key)!;
+  if (isTemp(key)) {
+    saveOutbox(
+      outbox().map((c) =>
+        c.op === "create" && c.temp === key
+          ? { ...c, data: { ...c.data, ...changes } }
+          : c,
+      ),
+    );
+    return version;
+  }
+  try {
+    return await withLatest(key, version, (v) => patchItem(key, v, changes));
+  } catch (error) {
+    if (!offline(error)) throw error;
+    saveOutbox([...outbox(), { op: "update", key, version, changes }]);
+    return version;
+  }
+}
+
+export async function deleteItem(key: string, version: number): Promise<void> {
+  if (isTemp(key) && sentKeys.has(key)) key = sentKeys.get(key)!;
+  if (isTemp(key)) {
+    saveOutbox(outbox().filter((c) => !(c.op === "create" && c.temp === key)));
+    return;
+  }
+  try {
+    await withLatest(key, version, (v) => removeItem(key, v));
+  } catch (error) {
+    if (!offline(error)) throw error;
+    saveOutbox([
+      ...outbox().filter((c) => !(c.op === "update" && c.key === key)),
+      { op: "delete", key, version },
+    ]);
+  }
+}
+
+async function currentVersion(key: string): Promise<number | undefined> {
+  try {
+    const response = await request(`${user()}/items/${key}`);
+    return ((await response.json()) as Item).version;
+  } catch (error) {
+    if (error instanceof ZoteroError && error.status === 404) return undefined;
+    throw error;
+  }
+}
+
+let sending = false;
+/**
+ * Sends the changes made offline, oldest first, stopping (and keeping the
+ * rest) if Zotero still can't be reached. Returns how many were sent.
+ */
+export async function sendWaitingChanges(): Promise<number> {
+  if (sending || !zoteroAccount()) return 0;
+  sending = true;
+  let sent = 0;
+  const realKeys: Record<string, { key: string; version: number }> = {};
+  try {
+    for (;;) {
+      const [change] = outbox();
+      if (!change) break;
+      try {
+        if (change.op === "create") {
+          const item = await postItem(change.data);
+          realKeys[change.temp] = { key: item.key, version: item.version };
+          sentKeys.set(change.temp, item.key);
+        } else {
+          const version = (await currentVersion(change.key)) ?? -1;
+          if (version >= 0) {
+            if (change.op === "update")
+              await patchItem(change.key, version, change.changes);
+            else await removeItem(change.key, version);
+          }
+        }
+      } catch (error) {
+        if (offline(error)) break;
+        // Zotero refused this change (deleted on the Mac, no write access…):
+        // drop it so the others can go through.
+      }
+      saveOutbox(outbox().slice(1));
+      sent++;
+    }
+  } finally {
+    sending = false;
+    if (sent)
+      window.dispatchEvent(
+        new CustomEvent("zotero-synced", { detail: { sent, realKeys } }),
+      );
+  }
+  return sent;
 }
