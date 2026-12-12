@@ -157,6 +157,14 @@ export function pencilSelects(): boolean {
 export function setPencilSelects(on: boolean): void {
   write("pencilSelect", on ? "" : "off");
 }
+/** Page color for reading: original, sepia or dark. */
+export function pageColor(): "original" | "sepia" | "dark" {
+  const saved = get("pageColor");
+  return saved === "sepia" || saved === "dark" ? saved : "original";
+}
+export function setPageColor(color: "original" | "sepia" | "dark"): void {
+  write("pageColor", color === "original" ? "" : color);
+}
 /** Battery saver: pages drawn at a lower resolution. */
 export function batterySaver(): boolean {
   return get("batterySaver") === "on";

@@ -15,6 +15,8 @@ import {
   storageBlocked,
   setLastPage,
   batterySaver,
+  pageColor,
+  setPageColor,
   keepHeadings,
   keptHeadings,
 } from "../store";
@@ -33,6 +35,7 @@ import { closeCards, defineWord, showCard } from "./explain";
 import { renderNotes } from "./notes";
 import { renderQuiz } from "./quiz";
 import { createRail, type Rail } from "./rail";
+import { PAGE_COLORS } from "../shared/pageColor";
 
 /** The colors you use, as on the Mac. */
 export const COLORS = [
@@ -99,6 +102,62 @@ export async function openReader(
   addRecentPaper(paper.parent?.key ?? paper.attachment.key);
 
   const where = h("span", { class: "where" }, citation);
+  // Page color: original, sepia or dark, picked from a small menu.
+  const colorButton = button("", () => togglePageColors(), {
+    class: "page-color-button",
+    "aria-label": "Page color",
+    title: "Page color",
+  });
+  colorButton.dataset.color = pageColor();
+  let colorMenu: HTMLElement | undefined;
+  const togglePageColors = () => {
+    if (colorMenu) {
+      colorMenu.remove();
+      colorMenu = undefined;
+      return;
+    }
+    const menu = h("div", { class: "page-color-menu", role: "menu" });
+    for (const c of PAGE_COLORS) {
+      const item = button(
+        "",
+        () => {
+          setPageColor(c.id);
+          view.setPageColor(c.id);
+          colorButton.dataset.color = c.id;
+          menu.remove();
+          colorMenu = undefined;
+        },
+        {
+          class: `page-color${pageColor() === c.id ? " on" : ""}`,
+          role: "menuitemradio",
+          "aria-checked": String(pageColor() === c.id),
+        },
+      );
+      const sample = h("i", {}, "Aa");
+      sample.style.background = c.page;
+      sample.style.color = c.text;
+      item.append(
+        sample,
+        h("span", {}, h("b", {}, c.label), h("small", {}, c.hint)),
+      );
+      menu.append(item);
+    }
+    colorMenu = menu;
+    top.append(menu);
+    const r = colorButton.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 300))}px`;
+    const outside = (e: Event) => {
+      if (
+        menu.contains(e.target as Node) ||
+        colorButton.contains(e.target as Node)
+      )
+        return;
+      menu.remove();
+      if (colorMenu === menu) colorMenu = undefined;
+      document.removeEventListener("pointerdown", outside, true);
+    };
+    document.addEventListener("pointerdown", outside, true);
+  };
   const tabs = h("div", { class: "tabs", role: "tablist" });
   const top = h(
     "header",
@@ -117,6 +176,7 @@ export async function openReader(
       h("b", { class: "paper-title" }, title),
       where,
     ),
+    colorButton,
     tabs,
   );
   const readPane = h("div", { class: "pane read-pane" });
@@ -174,6 +234,7 @@ export async function openReader(
   const view = new PDFView(scroller);
   view.penSelects = pencilSelects();
   view.lowPower = batterySaver();
+  view.setPageColor(pageColor());
   view.headingCache = {
     get: () => keptHeadings<Heading>(paper.attachment.key),
     set: (list) => keepHeadings(paper.attachment.key, list),

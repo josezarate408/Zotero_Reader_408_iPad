@@ -1147,3 +1147,86 @@ button.link {
 .back-chapters {
   margin-bottom: 8px;
 }
+
+/* ---- Page color: sepia and dark pages ---- */
+.top {
+  position: relative;
+}
+.pdf-host[data-page-color="sepia"] {
+  background: #e9dfc8;
+}
+.pdf-host[data-page-color="sepia"] .pdf-page {
+  background: #f4ecd8;
+}
+.pdf-host[data-page-color="dark"] {
+  background: #121212;
+}
+.pdf-host[data-page-color="dark"] .pdf-page {
+  background: #1e1e1e;
+  box-shadow: none;
+}
+/* On a dark page, multiplying would hide highlights: lighten instead. */
+.pdf-host[data-page-color="dark"] .pdf-mark {
+  mix-blend-mode: screen;
+  opacity: 0.5;
+}
+.page-color-button {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: linear-gradient(135deg, #fff 50%, #f4ecd8 50%);
+}
+.page-color-button[data-color="sepia"] {
+  background: #f4ecd8;
+}
+.page-color-button[data-color="dark"] {
+  background: #1e1e1e;
+}
+.page-color-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  z-index: 40;
+  width: 290px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+}
+.page-color {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  border: 1px solid transparent;
+  color: var(--ink);
+}
+.page-color.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.page-color i {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  font-weight: 600;
+  font-family: Georgia, serif;
+  box-shadow: inset 0 0 0 1px #0002;
+}
+.page-color span {
+  display: flex;
+  flex-direction: column;
+}
+.page-color small {
+  color: var(--muted);
+}

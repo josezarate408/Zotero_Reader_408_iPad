@@ -21,6 +21,8 @@ Tap a highlight (finger or Pencil) to explain it again, see its definition or de
 
 Both the strip and Pencil selecting can be turned off in **Settings → Reading**. Showing titles by hovering the Pencil needs an iPad with Pencil hover (recent iPad Pro and iPad Air); press and hold works on every iPad.
 
+**Page color.** The round button next to Read / Notes / Quiz switches the pages to **Sepia** (warm cream, easiest for long reading by day) or **Dark** (soft dark gray with warm light text, for night), or back to the original. Your highlights stay visible in each; the choice is remembered.
+
 **Battery.** The app does nothing in the background: no polling, and pages stop drawing when you switch apps. Only pages near the screen are drawn, and a book's sections and chapters are found once and kept. **Settings → Reading → Battery saver** draws pages at a lower resolution (about a third of the pixels), for long reading sessions.
 
 ### Only in the desktop plugin

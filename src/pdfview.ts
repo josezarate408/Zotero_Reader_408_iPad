@@ -9,6 +9,7 @@ import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { segmentPages, type PageText, type TextRun } from "./shared/segmenter";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "./pdf.worker.min.mjs";
+import { recolor, type PageColor } from "./shared/pageColor";
 
 type PageViewport = ReturnType<PDFPageProxy["getViewport"]>;
 
@@ -83,6 +84,22 @@ export class PDFView {
   penSelects = true;
   /** Battery saver: pages drawn at a lower resolution. */
   lowPower = false;
+  private pageColor: PageColor = "original";
+  /** Sepia or dark pages: every page is drawn again in the new colors. */
+  setPageColor(color: PageColor): void {
+    this.scroller.dataset.pageColor = color;
+    if (color === this.pageColor) return;
+    this.pageColor = color;
+    for (const p of this.pages) {
+      p.task?.cancel();
+      p.drawn = false;
+    }
+    this.queue = [];
+    // Let cancelled drawings finish first, then draw in the new colors.
+    void Promise.allSettled(this.pages.map((p) => p.drawing)).then(() =>
+      this.update(),
+    );
+  }
   /** Sections found earlier for this PDF, and where to keep new ones. */
   headingCache?: {
     get(): Heading[] | undefined;
@@ -297,6 +314,17 @@ export class PDFView {
         return;
       } finally {
         p.task = undefined;
+      }
+      if (this.pageColor !== "original") {
+        // Recolored once here, so scrolling costs nothing extra.
+        try {
+          const { width, height } = p.canvas;
+          const image = context.getImageData(0, 0, width, height);
+          recolor(image.data, this.pageColor);
+          context.putImageData(image, 0, 0);
+        } catch (error) {
+          console.error("Page color:", error);
+        }
       }
       if (!p.textDone) {
         p.textDone = true;
