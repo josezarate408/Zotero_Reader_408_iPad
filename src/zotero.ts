@@ -186,15 +186,11 @@ export async function pdfFile(attachmentKey: string): Promise<ArrayBuffer> {
   const problems: string[] = [];
   const isPDF = (data: ArrayBuffer) =>
     new TextDecoder().decode(new Uint8Array(data, 0, 5)) === "%PDF-";
+  let missing = false;
   const attempt = async (label: string, get: () => Promise<Response>) => {
     try {
       const response = await get();
       if (!response.ok) {
-        if (response.status === 404)
-          throw new ZoteroError(
-            "This PDF is not in Zotero's online storage. Turn on file syncing in Zotero on your Mac (Settings → Sync → File Syncing) so it uploads, or open it from Files below.",
-            404,
-          );
         problems.push(`${label}: ${response.status}`);
         return undefined;
       }
@@ -202,8 +198,10 @@ export async function pdfFile(attachmentKey: string): Promise<ArrayBuffer> {
       if (data.byteLength > 5 && isPDF(data)) return data;
       problems.push(`${label}: not a PDF`);
     } catch (error) {
-      if (error instanceof ZoteroError && error.status === 404) throw error;
-      problems.push(`${label}: blocked`);
+      if (error instanceof ZoteroError && error.status) {
+        if (error.status === 404 && label === "header") missing = true;
+        problems.push(`${label}: ${error.status}`);
+      } else problems.push(`${label}: blocked`);
     }
     return undefined;
   };
@@ -221,6 +219,11 @@ export async function pdfFile(attachmentKey: string): Promise<ArrayBuffer> {
   if (viaQuery) return viaQuery;
   const viaHeader = await attempt("header", () => request(path));
   if (viaHeader) return viaHeader;
+  if (missing)
+    throw new ZoteroError(
+      "This PDF is not in Zotero's online storage. Turn on file syncing in Zotero on your Mac (Settings → Sync → File Syncing) so it uploads, or open it from Files instead.",
+      404,
+    );
   throw new ZoteroError(
     `Safari could not download this PDF from Zotero's file storage (${problems.join(", ")}). You can open it from Files instead; highlights still save to Zotero.`,
   );
