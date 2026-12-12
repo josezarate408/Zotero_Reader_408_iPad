@@ -174,11 +174,23 @@ export async function openReader(
     view.destroy();
   };
 
+  let kids: Item[];
   try {
-    const [file, kids] = await Promise.all([
-      pdfFile(paper.attachment.key),
-      children(paper.attachment.key),
-    ]);
+    kids = await children(paper.attachment.key);
+  } catch (error) {
+    status.className = "error";
+    status.textContent = errorText(error);
+    return;
+  }
+  let file: ArrayBuffer;
+  try {
+    file = await pdfFile(paper.attachment.key);
+  } catch (error) {
+    // Zotero's storage could not be read from Safari: offer the Files app.
+    file = await pickPDF(status, errorText(error));
+  }
+  try {
+    status.className = "loading";
     status.textContent = "Opening…";
     readPane.append(scroller);
     if (railOn()) readPane.classList.add("has-rail");
@@ -194,10 +206,7 @@ export async function openReader(
     }
   } catch (error) {
     status.className = "error";
-    status.textContent = errorText(error);
-    if (/file|404/i.test(status.textContent))
-      status.textContent +=
-        " This PDF may not be in Zotero's online storage (it has to open in the Zotero iPad app too).";
+    status.textContent = `This file could not be opened as a PDF. ${errorText(error)}`;
     return;
   }
   const updateWhere = (page: number) => {
@@ -442,6 +451,44 @@ export async function openReader(
       0,
     );
   };
+}
+
+/**
+ * Shows why the PDF could not be downloaded and lets the reader open the
+ * same PDF from the Files app (iCloud Drive, OneDrive, On My iPad…).
+ * Highlights made on it still save to this Zotero item.
+ */
+function pickPDF(status: HTMLElement, reason: string): Promise<ArrayBuffer> {
+  return new Promise((resolve) => {
+    const input = h("input", {
+      type: "file",
+      accept: "application/pdf,.pdf",
+      class: "visually-hidden",
+    });
+    const note = h("p", { class: "hint" });
+    input.addEventListener("change", async () => {
+      const chosen = input.files?.[0];
+      if (!chosen) return;
+      note.textContent = `Reading ${chosen.name}…`;
+      resolve(await chosen.arrayBuffer());
+    });
+    status.className = "pick-pdf";
+    status.replaceChildren(
+      h("span", { class: "error-text" }, reason),
+      h(
+        "label",
+        { class: "primary pick-button" },
+        "Open the PDF from Files",
+        input,
+      ),
+      h(
+        "small",
+        {},
+        "Choose the same paper's PDF (for example from iCloud Drive or OneDrive). Your highlights from Zotero appear on it, and new ones save to Zotero as usual.",
+      ),
+      note,
+    );
+  });
 }
 
 /** A small box for typing a sticky note. */

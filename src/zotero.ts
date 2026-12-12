@@ -171,9 +171,59 @@ export function children(key: string): Promise<Item[]> {
 }
 
 /** The PDF file of an attachment, from Zotero's storage. */
+/**
+ * Downloads an attachment's PDF from Zotero's file storage. Zotero answers
+ * with a link to its storage server; browsers are fussy about following it,
+ * so three ways are tried in turn:
+ * 1. ask Zotero for the storage link (as the Zotero web library does) and
+ *    download it without any Zotero headers;
+ * 2. the plain download with the key in the address, so the browser sends
+ *    a simple request that may follow the redirect;
+ * 3. the plain download with the key in a header.
+ */
 export async function pdfFile(attachmentKey: string): Promise<ArrayBuffer> {
-  const response = await request(`${user()}/items/${attachmentKey}/file`);
-  return response.arrayBuffer();
+  const path = `${user()}/items/${attachmentKey}/file`;
+  const problems: string[] = [];
+  const isPDF = (data: ArrayBuffer) =>
+    new TextDecoder().decode(new Uint8Array(data, 0, 5)) === "%PDF-";
+  const attempt = async (label: string, get: () => Promise<Response>) => {
+    try {
+      const response = await get();
+      if (!response.ok) {
+        if (response.status === 404)
+          throw new ZoteroError(
+            "This PDF is not in Zotero's online storage. Turn on file syncing in Zotero on your Mac (Settings → Sync → File Syncing) so it uploads, or open it from Files below.",
+            404,
+          );
+        problems.push(`${label}: ${response.status}`);
+        return undefined;
+      }
+      const data = await response.arrayBuffer();
+      if (data.byteLength > 5 && isPDF(data)) return data;
+      problems.push(`${label}: not a PDF`);
+    } catch (error) {
+      if (error instanceof ZoteroError && error.status === 404) throw error;
+      problems.push(`${label}: blocked`);
+    }
+    return undefined;
+  };
+  const key = account().key;
+  const viaLink = await attempt("link", async () => {
+    const r = await request(`${path}/view/url`);
+    const url = (await r.text()).trim();
+    if (!/^https:\/\//.test(url)) throw new Error("no link");
+    return fetch(url);
+  });
+  if (viaLink) return viaLink;
+  const viaQuery = await attempt("simple", () =>
+    fetch(`${API}${path}?key=${encodeURIComponent(key)}`),
+  );
+  if (viaQuery) return viaQuery;
+  const viaHeader = await attempt("header", () => request(path));
+  if (viaHeader) return viaHeader;
+  throw new ZoteroError(
+    `Safari could not download this PDF from Zotero's file storage (${problems.join(", ")}). You can open it from Files instead; highlights still save to Zotero.`,
+  );
 }
 
 function writeToken(): string {

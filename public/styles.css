@@ -901,3 +901,38 @@ textarea {
   color: var(--muted);
   font-size: 13px;
 }
+
+/* ---- Opening a PDF from Files when Zotero's storage can't be read ---- */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}
+.pick-pdf {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 620px;
+  padding: 20px;
+}
+.pick-pdf .error-text {
+  color: #c62828;
+}
+.pick-pdf small {
+  color: var(--muted);
+}
+.pick-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
