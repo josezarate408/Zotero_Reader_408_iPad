@@ -139,6 +139,32 @@ export function setPageVersion(attachmentKey: string, version: number): void {
   write(`pageVer.${attachmentKey}`, String(version));
 }
 
+/** Chapter summaries, written once each (keyed "start-end"). */
+export function keptSummary<T>(
+  attachmentKey: string,
+  chapter: string,
+): T | undefined {
+  try {
+    return JSON.parse(get(`summaries.${attachmentKey}`) || "{}")[chapter];
+  } catch {
+    return undefined;
+  }
+}
+export function keepSummary<T>(
+  attachmentKey: string,
+  chapter: string,
+  summary: T,
+): void {
+  let all: Record<string, T> = {};
+  try {
+    all = JSON.parse(get(`summaries.${attachmentKey}`) || "{}");
+  } catch {
+    /* Start again. */
+  }
+  all[chapter] = summary;
+  write(`summaries.${attachmentKey}`, JSON.stringify(all));
+}
+
 /** Papers opened on this iPad, newest first (keys of parent items). */
 export function recentPapers(): string[] {
   try {

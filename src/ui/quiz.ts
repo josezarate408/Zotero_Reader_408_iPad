@@ -26,7 +26,15 @@ import {
 } from "../shared/quizModel";
 import { segmentPages } from "../shared/segmenter";
 import {
+  SUMMARY_SYSTEM,
+  parseSummary,
+  summaryPrompt,
+  type ChapterSummary,
+} from "../shared/summary";
+import {
   chapterScores,
+  keepSummary,
+  keptSummary,
   foundChapters,
   setChapterScore,
   setFoundChapters,
@@ -45,6 +53,9 @@ type Options = {
   title: string;
   attachmentKey: string;
   words: () => Mark[];
+  /** All highlights of the PDF, and what each color means to you. */
+  marks: () => Mark[];
+  colorName: (color: string) => string;
   goTo: (pageIndex: number) => void;
   openSettings: () => void;
 };
@@ -97,7 +108,7 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
 
   const quizChapter = (c: Chapter) => {
     chapter = c;
-    void run();
+    preview(c);
   };
 
   /**
@@ -215,130 +226,319 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
       ),
     );
 
-  const run = async () => {
-    if (!aiReady()) {
-      pane.replaceChildren(
-        h(
-          "p",
-          { class: "error" },
-          "Add your AI provider's API key in Settings to use Quiz me.",
-        ),
-        button("Open Settings", options.openSettings),
+  /** The positioned text and plain text of the pages being quizzed. */
+  const read = async (first: number, last: number) => {
+    const raw = [];
+    for (let i = first; i <= last; i++) raw.push(await view.pageText(i));
+    const pages: PageText[] = raw.map((p) => ({
+      pageIndex: p.pageIndex,
+      label: view.pageLabel(p.pageIndex),
+      text: p.runs.map((r) => r.str).join(" "),
+    }));
+    return { raw, pages, text: paperText(pages) };
+  };
+
+  /** Writes the questions for the chapter (or whole paper). */
+  const makeQuestions = async (
+    signal: AbortSignal,
+    status: (text: string) => void,
+  ): Promise<QuizQuestion[]> => {
+    const first = chapter?.start ?? 0;
+    const last = chapter?.end ?? view.numPages - 1;
+    status(chapter ? `Reading “${chapter.title}”…` : "Reading every page…");
+    const { raw, pages, text } = await read(first, last);
+    if (text.length < 500)
+      throw new Error(
+        chapter
+          ? "This chapter has too little text to quiz on. Choose a longer one."
+          : "This PDF has too little text to quiz on (it may be a scan without a text layer).",
       );
-      return;
-    }
-    controller?.abort();
-    controller = new AbortController();
-    const signal = controller.signal;
+    const docTitle = chapter
+      ? `${options.title}, chapter “${chapter.title}”`
+      : options.title;
+    const headings = segmentPages(raw)
+      .filter((b) => b.heading)
+      .map((b) => b.text)
+      .slice(0, 40);
+    status("Finding the sections…");
+    let sections: string[] = [];
     try {
-      const first = chapter?.start ?? 0;
-      const last = chapter?.end ?? view.numPages - 1;
-      loading(chapter ? `Reading “${chapter.title}”…` : "Reading every page…");
-      const raw = [];
-      for (let i = first; i <= last; i++) raw.push(await view.pageText(i));
-      const pages: PageText[] = raw.map((p) => ({
-        pageIndex: p.pageIndex,
-        label: view.pageLabel(p.pageIndex),
-        text: p.runs.map((r) => r.str).join(" "),
-      }));
-      const text = paperText(pages);
-      if (text.length < 500)
-        throw new Error(
-          chapter
-            ? "This chapter has too little text to quiz on. Choose a longer one."
-            : "This PDF has too little text to quiz on (it may be a scan without a text layer).",
-        );
-      const docTitle = chapter
-        ? `${options.title}, chapter “${chapter.title}”`
-        : options.title;
-      const headings = segmentPages(raw)
-        .filter((b) => b.heading)
-        .map((b) => b.text)
-        .slice(0, 40);
-      loading("Finding the sections…");
-      let sections: string[] = [];
-      try {
-        sections = parseSectionList(
-          parseJSONObject(
-            await chat(
-              [
-                { role: "system", content: SECTIONS_SYSTEM },
-                {
-                  role: "user",
-                  content: questionPrompt(docTitle, text, headings),
-                },
-              ],
-              { json: true, maxTokens: 800, signal },
-            ),
-          ),
-        );
-      } catch (error) {
-        if (signal.aborted) throw error;
-      }
-      loading("Writing your questions…");
-      const batch = (cover: string[], maxTokens: number) =>
-        chat(
-          [
-            { role: "system", content: QUESTION_SYSTEM },
-            {
-              role: "user",
-              content: questionPrompt(docTitle, text, headings, cover),
-            },
-          ],
-          { json: true, maxTokens, signal },
-        ).then((reply) => parseQuestions(parseJSONObject(reply)));
-      const batches = sections.length
-        ? sectionBatches(sections).map((cover) => batch(cover, 5000))
-        : [batch([], 8000)];
-      const words = pickWords(
-        options
-          .words()
-          .filter((m) => m.pageIndex >= first && m.pageIndex <= last)
-          .map((m) => ({
-            term: termOf(m.text),
-            definition: m.comment,
-          })),
-      );
-      const wordBatch = words.length
-        ? chat(
+      sections = parseSectionList(
+        parseJSONObject(
+          await chat(
             [
-              { role: "system", content: WORDS_SYSTEM },
+              { role: "system", content: SECTIONS_SYSTEM },
               {
                 role: "user",
-                content: wordsPrompt(docTitle, text, words),
+                content: questionPrompt(docTitle, text, headings),
               },
             ],
-            { json: true, maxTokens: 3000, signal },
-          )
-            .then((reply) => parseQuestions(parseJSONObject(reply)))
-            .then((list) => list.map((q) => ({ ...q, part: WORD_PART })))
-            .catch(() => [] as QuizQuestion[])
-        : Promise.resolve([] as QuizQuestion[]);
-      const settled = await Promise.allSettled(batches);
-      const parsed = settled.flatMap((r) =>
-        r.status === "fulfilled" ? r.value : [],
+            { json: true, maxTokens: 800, signal },
+          ),
+        ),
       );
-      if (parsed.length) parsed.push(...(await wordBatch));
-      const failed = settled.find(
-        (r): r is PromiseRejectedResult => r.status === "rejected",
-      );
-      if (!parsed.length && failed) throw failed.reason;
-      if (!parsed.length)
-        throw new Error("The AI did not return any questions. Try again.");
-      questions = verifyQuestions(parsed, pages).map((q) => shuffleOptions(q));
-      score = 0;
-      ask(0);
     } catch (error) {
-      if (signal.aborted) return;
-      pane.replaceChildren(
+      if (signal.aborted) throw error;
+    }
+    status("Writing your questions…");
+    const batch = (cover: string[], maxTokens: number) =>
+      chat(
+        [
+          { role: "system", content: QUESTION_SYSTEM },
+          {
+            role: "user",
+            content: questionPrompt(docTitle, text, headings, cover),
+          },
+        ],
+        { json: true, maxTokens, signal },
+      ).then((reply) => parseQuestions(parseJSONObject(reply)));
+    const batches = sections.length
+      ? sectionBatches(sections).map((cover) => batch(cover, 5000))
+      : [batch([], 8000)];
+    const words = pickWords(
+      options
+        .words()
+        .filter((m) => m.pageIndex >= first && m.pageIndex <= last)
+        .map((m) => ({
+          term: termOf(m.text),
+          definition: m.comment,
+        })),
+    );
+    const wordBatch = words.length
+      ? chat(
+          [
+            { role: "system", content: WORDS_SYSTEM },
+            {
+              role: "user",
+              content: wordsPrompt(docTitle, text, words),
+            },
+          ],
+          { json: true, maxTokens: 3000, signal },
+        )
+          .then((reply) => parseQuestions(parseJSONObject(reply)))
+          .then((list) => list.map((q) => ({ ...q, part: WORD_PART })))
+          .catch(() => [] as QuizQuestion[])
+      : Promise.resolve([] as QuizQuestion[]);
+    const settled = await Promise.allSettled(batches);
+    const parsed = settled.flatMap((r) =>
+      r.status === "fulfilled" ? r.value : [],
+    );
+    if (parsed.length) parsed.push(...(await wordBatch));
+    const failed = settled.find(
+      (r): r is PromiseRejectedResult => r.status === "rejected",
+    );
+    if (!parsed.length && failed) throw failed.reason;
+    if (!parsed.length)
+      throw new Error("The AI did not return any questions. Try again.");
+    return verifyQuestions(parsed, pages).map((q) => shuffleOptions(q));
+  };
+
+  const noAI = () =>
+    pane.replaceChildren(
+      h(
+        "p",
+        { class: "error" },
+        "Add your AI provider's API key in Settings to use Quiz me.",
+      ),
+      button("Open Settings", options.openSettings),
+    );
+  const failed = (error: unknown) =>
+    pane.replaceChildren(
+      ...nodes(
+        chapter ? backToChapters() : null,
         h(
           "p",
           { class: "error", role: "alert" },
           error instanceof AIError ? error.message : errorText(error),
         ),
         button("Try again", () => void run()),
-      );
+      ),
+    );
+
+  /** Starts the quiz, from questions already being written if given. */
+  const run = async (ready?: Promise<QuizQuestion[]>) => {
+    if (!aiReady()) return noAI();
+    let signal = controller?.signal;
+    if (!ready) {
+      controller?.abort();
+      controller = new AbortController();
+      signal = controller.signal;
+      ready = makeQuestions(signal, loading);
+    } else loading("Writing your questions…");
+    try {
+      questions = await ready;
+      if (signal?.aborted) return;
+      score = 0;
+      ask(0);
+    } catch (error) {
+      if (signal?.aborted) return;
+      failed(error);
     }
+  };
+
+  /**
+   * Before a chapter's quiz: what the chapter covers and your highlights
+   * in it, to refresh before testing yourself. The questions are written
+   * meanwhile, so the quiz starts right away.
+   */
+  const preview = (c: Chapter) => {
+    if (!aiReady()) return noAI();
+    controller?.abort();
+    controller = new AbortController();
+    const signal = controller.signal;
+    const questionState = h(
+      "small",
+      { class: "prep-state" },
+      "Writing the questions…",
+    );
+    const ready = makeQuestions(signal, () => {});
+    ready.then(
+      () => (questionState.textContent = "✓ Questions ready"),
+      () => (questionState.textContent = ""),
+    );
+    ready.catch(() => {});
+    const summaryBox = h(
+      "div",
+      { class: "chapter-summary" },
+      h("p", { class: "loading", role: "status" }, "Summing up the chapter…"),
+    );
+    const marks = options
+      .marks()
+      .filter(
+        (m) =>
+          m.pageIndex >= c.start &&
+          m.pageIndex <= c.end &&
+          m.type === "highlight" &&
+          m.text.trim(),
+      )
+      .sort((a, b) => a.pageIndex - b.pageIndex);
+    const yours = marks.length
+      ? h(
+          "div",
+          { class: "your-marks" },
+          h("h3", {}, `Your highlights here (${marks.length})`),
+          ...marks.slice(0, 12).map((m) => {
+            const row = button("", () => options.goTo(m.pageIndex), {
+              class: "your-mark",
+            });
+            const dot = h("i", {});
+            dot.style.background = m.color;
+            row.append(
+              dot,
+              h(
+                "span",
+                {},
+                h(
+                  "small",
+                  {},
+                  `${options.colorName(m.color)} · p. ${view.pageLabel(m.pageIndex)}`,
+                ),
+                m.text.length > 160 ? `${m.text.slice(0, 157)}…` : m.text,
+              ),
+            );
+            return row;
+          }),
+          marks.length > 12
+            ? h(
+                "small",
+                {},
+                `and ${marks.length - 12} more in the strip on the right.`,
+              )
+            : null,
+        )
+      : null;
+    pane.replaceChildren(
+      ...nodes(
+        backToChapters(),
+        h(
+          "div",
+          { class: "quiz-start chapter-preview" },
+          h("p", { class: "progress" }, "Before the quiz"),
+          h("h2", {}, c.title),
+          summaryBox,
+          yours,
+          h(
+            "div",
+            { class: "quiz-actions" },
+            button("Start the quiz", () => void run(ready), {
+              class: "primary",
+            }),
+            questionState,
+          ),
+        ),
+      ),
+    );
+    void summarize(c, signal).then(
+      (summary) => {
+        if (signal.aborted) return;
+        summaryBox.replaceChildren(
+          ...nodes(
+            h("h3", {}, "What this chapter covers"),
+            h("p", {}, summary.overview),
+            summary.points.length
+              ? h("ul", {}, ...summary.points.map((p) => h("li", {}, p)))
+              : null,
+            summary.terms.length
+              ? h(
+                  "dl",
+                  { class: "summary-terms" },
+                  ...summary.terms.flatMap((t) => [
+                    h("dt", {}, t.term),
+                    h("dd", {}, t.meaning),
+                  ]),
+                )
+              : null,
+          ),
+        );
+      },
+      (error) => {
+        if (signal.aborted) return;
+        summaryBox.replaceChildren(
+          h(
+            "p",
+            { class: "hint" },
+            `The summary could not be written (${error instanceof AIError ? error.message : errorText(error)}). You can still take the quiz.`,
+          ),
+        );
+      },
+    );
+  };
+
+  /** "What this chapter covers", written once per chapter and kept. */
+  const summarize = async (
+    c: Chapter,
+    signal: AbortSignal,
+  ): Promise<ChapterSummary> => {
+    const id = `${c.start}-${c.end}`;
+    const kept = keptSummary<ChapterSummary>(options.attachmentKey, id);
+    if (kept) return kept;
+    const { text } = await read(c.start, c.end);
+    if (text.length < 300) throw new Error("this chapter has too little text");
+    const marks = options
+      .marks()
+      .filter(
+        (m) => m.pageIndex >= c.start && m.pageIndex <= c.end && m.text.trim(),
+      )
+      .slice(0, 40)
+      .map((m) => `- [${options.colorName(m.color)}] ${m.text.slice(0, 300)}`);
+    const reply = await chat(
+      [
+        { role: "system", content: SUMMARY_SYSTEM },
+        {
+          role: "user",
+          content: summaryPrompt(
+            `${options.title}, chapter “${c.title}”`,
+            text,
+            marks,
+          ),
+        },
+      ],
+      { json: true, maxTokens: 1500, signal },
+    );
+    const summary = parseSummary(parseJSONObject(reply));
+    if (!summary) throw new Error("the AI's answer was empty");
+    keepSummary(options.attachmentKey, id, summary);
+    return summary;
   };
 
   const ask = (index: number) => {

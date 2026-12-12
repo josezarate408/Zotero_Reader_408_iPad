@@ -1330,3 +1330,67 @@ button.link {
   font-size: 13px;
   color: var(--muted);
 }
+
+/* ---- Before a chapter's quiz ---- */
+.chapter-preview h2 {
+  margin-top: 2px;
+}
+.chapter-summary {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 4px 18px 10px;
+  margin: 12px 0;
+  line-height: 1.5;
+}
+.chapter-summary h3,
+.your-marks h3 {
+  font-size: 15px;
+  margin: 12px 0 4px;
+}
+.chapter-summary li {
+  margin: 4px 0;
+}
+.summary-terms dt {
+  font-weight: 600;
+  margin-top: 6px;
+}
+.summary-terms dd {
+  margin: 0 0 0 14px;
+  color: var(--muted);
+}
+.your-marks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+.your-mark {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  text-align: left;
+  color: var(--ink);
+  border-color: transparent;
+  background: none;
+}
+.your-mark i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  margin-top: 5px;
+}
+.your-mark span {
+  display: flex;
+  flex-direction: column;
+}
+.your-mark small,
+.prep-state {
+  color: var(--muted);
+}
+.chapter-preview .quiz-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}

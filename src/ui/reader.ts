@@ -358,6 +358,10 @@ export async function openReader(
         view,
         title,
         attachmentKey: paper.attachment.key,
+        marks: () => annotations,
+        colorName: (color) =>
+          COLORS.find((c) => c.color.toLowerCase() === color.toLowerCase())
+            ?.label ?? "Other color",
         words: () =>
           annotations.filter(
             (a) => a.color.toLowerCase() === WORD_COLOR && isTerm(a.text),
