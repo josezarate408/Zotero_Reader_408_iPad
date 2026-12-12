@@ -1,0 +1,100 @@
+/**
+ * Settings kept on this iPad only (the browser's storage for this site).
+ * Keys never leave the device except in requests to Zotero and the AI
+ * service the reader chose.
+ */
+import {
+  providerById,
+  type Provider,
+  type ProviderId,
+} from "./shared/providers";
+
+const PREFIX = "zr408ipad.";
+
+function read(name: string): string {
+  try {
+    return localStorage.getItem(PREFIX + name) ?? "";
+  } catch {
+    return "";
+  }
+}
+function write(name: string, value: string): void {
+  try {
+    if (value) localStorage.setItem(PREFIX + name, value);
+    else localStorage.removeItem(PREFIX + name);
+  } catch {
+    /* Private browsing or storage turned off: settings last this visit. */
+    memory.set(name, value);
+  }
+}
+const memory = new Map<string, string>();
+const get = (name: string) => read(name) || memory.get(name) || "";
+
+export type ZoteroAccount = {
+  key: string;
+  userID: number;
+  username: string;
+  canWrite: boolean;
+};
+
+export function zoteroAccount(): ZoteroAccount | undefined {
+  const key = get("zoteroKey");
+  const userID = Number(get("zoteroUser"));
+  if (!key || !userID) return undefined;
+  return {
+    key,
+    userID,
+    username: get("zoteroName"),
+    canWrite: get("zoteroWrite") === "1",
+  };
+}
+export function saveZoteroAccount(account: ZoteroAccount | undefined): void {
+  write("zoteroKey", account?.key ?? "");
+  write("zoteroUser", account ? String(account.userID) : "");
+  write("zoteroName", account?.username ?? "");
+  write("zoteroWrite", account?.canWrite ? "1" : "");
+}
+
+export function aiProvider(): Provider {
+  return providerById(get("aiProvider") || "deepseek");
+}
+export function setAIProvider(id: ProviderId): void {
+  write("aiProvider", id);
+}
+export function aiKey(id: ProviderId = aiProvider().id): string {
+  return get(`aiKey.${id}`);
+}
+export function setAIKey(key: string, id: ProviderId = aiProvider().id): void {
+  write(`aiKey.${id}`, key.trim());
+}
+export function aiModel(provider: Provider = aiProvider()): string {
+  return get(`aiModel.${provider.id}`) || provider.defaultModel;
+}
+export function setAIModel(
+  model: string,
+  provider: Provider = aiProvider(),
+): void {
+  write(`aiModel.${provider.id}`, model.trim());
+}
+
+/** Where the reader was in each PDF, so it opens there next time. */
+export function lastPage(attachmentKey: string): number {
+  return Number(get(`page.${attachmentKey}`)) || 0;
+}
+export function setLastPage(attachmentKey: string, pageIndex: number): void {
+  write(`page.${attachmentKey}`, String(pageIndex));
+}
+
+/** Papers opened on this iPad, newest first (keys of parent items). */
+export function recentPapers(): string[] {
+  try {
+    const list = JSON.parse(get("recent") || "[]");
+    return Array.isArray(list) ? list.filter((k) => typeof k === "string") : [];
+  } catch {
+    return [];
+  }
+}
+export function addRecentPaper(key: string): void {
+  const list = [key, ...recentPapers().filter((k) => k !== key)].slice(0, 20);
+  write("recent", JSON.stringify(list));
+}

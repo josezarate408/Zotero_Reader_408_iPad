@@ -1,0 +1,29 @@
+{
+  "name": "zotero-reader-408-ipad",
+  "version": "0.1.0",
+  "description": "Zotero Reader 408 for iPad: read your Zotero PDFs with highlights, Explain, Define and Quiz me",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit",
+    "test": "node --test test/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/josezarate408/zotero_reader_408_ipad.git"
+  },
+  "author": "",
+  "license": "UNLICENSED",
+  "bugs": {
+    "url": "https://github.com/josezarate408/zotero_reader_408_ipad/issues"
+  },
+  "homepage": "https://github.com/josezarate408/zotero_reader_408_ipad#readme",
+  "devDependencies": {
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.3"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^4.10.38"
+  },
+  "private": true,
+  "type": "module"
+}

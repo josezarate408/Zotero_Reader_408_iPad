@@ -1,0 +1,195 @@
+/** Settings: your Zotero API key and the AI service for Explain, Define and Quiz me. */
+import { testAI } from "../ai";
+import { button, errorText, h } from "../dom";
+import { PROVIDERS, providerById, type ProviderId } from "../shared/providers";
+import {
+  aiKey,
+  aiModel,
+  aiProvider,
+  saveZoteroAccount,
+  setAIKey,
+  setAIModel,
+  setAIProvider,
+  zoteroAccount,
+} from "../store";
+import { checkKey } from "../zotero";
+
+export function renderSettings(root: HTMLElement, done: () => void): void {
+  const account = zoteroAccount();
+
+  // ---- Zotero ----
+  const zKey = h("input", {
+    type: "password",
+    autocomplete: "off",
+    placeholder: account
+      ? "Key saved. Paste a new one to replace it"
+      : "Paste your Zotero API key",
+    "aria-label": "Zotero API key",
+  });
+  const zStatus = h("p", { class: "status", role: "status" });
+  const showAccount = () => {
+    const a = zoteroAccount();
+    zStatus.textContent = a
+      ? `✓ Connected to ${a.username || "your library"}${a.canWrite ? " · can save highlights" : " · read only (highlights cannot be saved)"}`
+      : "Not connected yet.";
+  };
+  showAccount();
+  const connect = button(
+    "Connect",
+    async () => {
+      if (!zKey.value.trim()) return;
+      connect.disabled = true;
+      zStatus.textContent = "Checking the key…";
+      try {
+        saveZoteroAccount(await checkKey(zKey.value));
+        zKey.value = "";
+        // Draw again so the Library button appears; keep any AI key typed.
+        const typed = key.value;
+        renderSettings(root, done);
+        const again = root.querySelector<HTMLInputElement>(
+          'input[aria-label="AI API key"]',
+        );
+        if (again) again.value = typed;
+        return;
+      } catch (error) {
+        zStatus.textContent = errorText(error);
+      } finally {
+        connect.disabled = false;
+      }
+    },
+    { class: "primary" },
+  );
+  const disconnect = button("Disconnect", () => {
+    saveZoteroAccount(undefined);
+    showAccount();
+  });
+
+  // ---- AI ----
+  const select = h("select", { "aria-label": "AI provider" });
+  for (const p of PROVIDERS.filter((p) => p.id !== "custom"))
+    select.append(h("option", { value: p.id }, p.label));
+  const model = h("input", {
+    type: "text",
+    autocomplete: "off",
+    "aria-label": "Model",
+  });
+  const hint = h("p", { class: "hint" });
+  const key = h("input", {
+    type: "password",
+    autocomplete: "off",
+    "aria-label": "AI API key",
+  });
+  const aiStatus = h("p", { class: "status", role: "status" });
+  const showAI = () => {
+    const p = aiProvider();
+    select.value = p.id;
+    model.value = aiModel(p);
+    model.placeholder = p.defaultModel;
+    hint.textContent = `Suggested for ${p.name}: ${p.defaultModel}. Type any model name your account offers.`;
+    key.value = "";
+    key.placeholder = aiKey(p.id)
+      ? "Key saved. Paste a new one to replace it"
+      : `Paste your ${p.name} API key`;
+    aiStatus.textContent = aiKey(p.id)
+      ? `✓ A ${p.name} key is saved on this iPad.`
+      : `No ${p.name} key saved yet.`;
+  };
+  select.addEventListener("change", () => {
+    setAIProvider(providerById(select.value).id as ProviderId);
+    showAI();
+  });
+  const saveAI = () => {
+    const p = aiProvider();
+    setAIModel(model.value || p.defaultModel, p);
+    if (key.value.trim()) setAIKey(key.value, p.id);
+    showAI();
+  };
+  const test = button(
+    "Save and test",
+    async () => {
+      saveAI();
+      test.disabled = true;
+      aiStatus.textContent = "Testing…";
+      try {
+        await testAI();
+        aiStatus.textContent = `✓ Connected: ${aiModel()} answered.`;
+      } catch (error) {
+        aiStatus.textContent = errorText(error);
+      } finally {
+        test.disabled = false;
+      }
+    },
+    { class: "primary" },
+  );
+  const removeKey = button("Remove key", () => {
+    setAIKey("", aiProvider().id);
+    showAI();
+  });
+  showAI();
+
+  root.replaceChildren(
+    h(
+      "header",
+      { class: "top" },
+      account ? button("‹ Library", done, { class: "back" }) : h("span"),
+      h(
+        "div",
+        { class: "title-block" },
+        h("b", { class: "paper-title" }, "Settings"),
+      ),
+    ),
+    h(
+      "main",
+      { class: "settings" },
+      h(
+        "section",
+        {},
+        h("h2", {}, "1. Your Zotero library"),
+        h(
+          "p",
+          {},
+          "Create a key at ",
+          h(
+            "a",
+            {
+              href: "https://www.zotero.org/settings/keys/new",
+              target: "_blank",
+              rel: "noopener",
+            },
+            "zotero.org/settings/keys/new",
+          ),
+          ". Turn on “Allow library access” and, to save highlights, “Allow write access”. Then paste it here.",
+        ),
+        h("div", { class: "row" }, zKey, connect, account ? disconnect : null),
+        zStatus,
+      ),
+      h(
+        "section",
+        {},
+        h("h2", {}, "2. AI for Explain, Define and Quiz me"),
+        h(
+          "p",
+          {},
+          "Use the same provider and key as on your Mac, or another one. Usage is billed by that service.",
+        ),
+        h("label", {}, "AI provider ", select),
+        h("label", {}, "Model ", model),
+        hint,
+        h("label", {}, "API key ", key),
+        h("div", { class: "row" }, test, removeKey),
+        aiStatus,
+      ),
+      h(
+        "section",
+        { class: "privacy" },
+        h("h2", {}, "Privacy"),
+        h(
+          "p",
+          {},
+          "Your keys are saved only in this browser on this iPad. They are sent only to Zotero and to the AI service you chose, never anywhere else. Explain and Define send the selected passage and its page; Quiz me sends the paper's text.",
+        ),
+      ),
+      account ? button("Done", done, { class: "primary wide" }) : null,
+    ),
+  );
+}

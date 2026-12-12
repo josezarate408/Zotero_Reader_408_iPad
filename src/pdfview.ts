@@ -1,0 +1,424 @@
+/**
+ * The PDF on screen: pages drawn with PDF.js, a text layer for selecting,
+ * and your highlights drawn under the text. Rectangles are kept in PDF
+ * user space (origin bottom-left, y up), the same space Zotero uses for
+ * annotation positions, so highlights made here line up on the Mac.
+ */
+import * as pdfjs from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
+import type { PageText, TextRun } from "./shared/segmenter";
+
+pdfjs.GlobalWorkerOptions.workerSrc = "./pdf.worker.min.mjs";
+
+type PageViewport = ReturnType<PDFPageProxy["getViewport"]>;
+
+export type Mark = {
+  key: string;
+  type: string;
+  color: string;
+  pageIndex: number;
+  rects: number[][];
+  text: string;
+  comment: string;
+};
+
+export type Selected = {
+  pageIndex: number;
+  pageLabel: string;
+  rects: number[][];
+  text: string;
+  sortIndex: string;
+  /** Where it is on screen, for placing the color ring. */
+  box: DOMRect;
+};
+
+type PageView = {
+  index: number;
+  page: PDFPageProxy;
+  el: HTMLElement;
+  canvas: HTMLCanvasElement;
+  marks: HTMLElement;
+  overlay: HTMLElement;
+  textLayer: HTMLElement;
+  viewport: PageViewport;
+  drawn: boolean;
+  drawing?: Promise<void>;
+  textDone: boolean;
+};
+
+const pad = (n: number, width: number) =>
+  String(Math.max(0, Math.floor(n))).padStart(width, "0");
+
+export class PDFView {
+  readonly scroller: HTMLElement;
+  private pdf?: PDFDocumentProxy;
+  private pages: PageView[] = [];
+  private labels: string[] | null = null;
+  private marks: Mark[] = [];
+  private scale = 1;
+  private observer?: IntersectionObserver;
+  private visible = new Set<number>();
+  private texts = new Map<number, Promise<PageText>>();
+  onMarkTap?: (mark: Mark, box: DOMRect) => void;
+  onPageChange?: (pageIndex: number) => void;
+
+  constructor(container: HTMLElement) {
+    this.scroller = container;
+    this.scroller.classList.add("pdf-scroller");
+    this.scroller.addEventListener("click", (e) => this.tap(e));
+    let resizeTimer: number | undefined;
+    window.addEventListener("resize", () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => void this.relayout(), 300);
+    });
+    this.scroller.addEventListener("scroll", () => this.reportPage(), {
+      passive: true,
+    });
+  }
+
+  get numPages(): number {
+    return this.pdf?.numPages ?? 0;
+  }
+
+  async open(data: ArrayBuffer): Promise<void> {
+    this.pdf = await pdfjs.getDocument({ data, isEvalSupported: false })
+      .promise;
+    this.labels = await this.pdf.getPageLabels().catch(() => null);
+    const pages: PDFPageProxy[] = [];
+    for (let i = 1; i <= this.pdf.numPages; i++)
+      pages.push(await this.pdf.getPage(i));
+    this.build(pages);
+  }
+
+  pageLabel(index: number): string {
+    return this.labels?.[index] || String(index + 1);
+  }
+
+  private fitScale(pages: PDFPageProxy[]): number {
+    const widest = Math.max(
+      ...pages.map((p) => p.getViewport({ scale: 1 }).width),
+      1,
+    );
+    const room = Math.max(this.scroller.clientWidth - 32, 200);
+    return Math.min(Math.max(room / widest, 0.5), 2.5);
+  }
+
+  private build(pages: PDFPageProxy[]): void {
+    this.observer?.disconnect();
+    this.scroller.textContent = "";
+    this.visible.clear();
+    this.scale = this.fitScale(pages);
+    this.pages = pages.map((page, index) => {
+      const viewport = page.getViewport({ scale: this.scale });
+      const el = document.createElement("div");
+      el.className = "pdf-page";
+      el.dataset.page = String(index);
+      el.style.width = `${Math.floor(viewport.width)}px`;
+      el.style.height = `${Math.floor(viewport.height)}px`;
+      el.style.setProperty("--scale-factor", String(this.scale));
+      const canvas = document.createElement("canvas");
+      const marks = document.createElement("div");
+      marks.className = "pdf-marks";
+      const textLayer = document.createElement("div");
+      textLayer.className = "textLayer";
+      const overlay = document.createElement("div");
+      overlay.className = "pdf-overlay";
+      el.append(canvas, marks, textLayer, overlay);
+      this.scroller.append(el);
+      return {
+        index,
+        page,
+        el,
+        canvas,
+        marks,
+        overlay,
+        textLayer,
+        viewport,
+        drawn: false,
+        textDone: false,
+      };
+    });
+    this.observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const index = Number((entry.target as HTMLElement).dataset.page);
+          if (entry.isIntersecting) this.visible.add(index);
+          else this.visible.delete(index);
+        }
+        this.update();
+      },
+      { root: this.scroller, rootMargin: "600px 0px" },
+    );
+    for (const p of this.pages) this.observer.observe(p.el);
+  }
+
+  private async relayout(): Promise<void> {
+    if (!this.pages.length) return;
+    const current = this.currentPage();
+    const next = this.fitScale(this.pages.map((p) => p.page));
+    if (Math.abs(next - this.scale) < 0.02) return;
+    this.build(this.pages.map((p) => p.page));
+    this.scrollToPage(current);
+  }
+
+  /** Draws pages near the screen and frees the canvases of far ones. */
+  private update(): void {
+    const near = [...this.visible];
+    const lo = Math.min(...near) - 1,
+      hi = Math.max(...near) + 1;
+    for (const p of this.pages) {
+      if (p.index >= lo && p.index <= hi) void this.draw(p);
+      else if (p.drawn && (p.index < lo - 2 || p.index > hi + 2)) {
+        p.canvas.width = 0;
+        p.canvas.height = 0;
+        p.drawn = false;
+      }
+    }
+  }
+
+  private draw(p: PageView): Promise<void> {
+    if (p.drawn) return Promise.resolve();
+    if (p.drawing) return p.drawing;
+    p.drawing = (async () => {
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      p.canvas.width = Math.floor(p.viewport.width * ratio);
+      p.canvas.height = Math.floor(p.viewport.height * ratio);
+      p.canvas.style.width = `${Math.floor(p.viewport.width)}px`;
+      p.canvas.style.height = `${Math.floor(p.viewport.height)}px`;
+      const context = p.canvas.getContext("2d")!;
+      await p.page.render({
+        canvasContext: context,
+        viewport: p.viewport,
+        transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined,
+      }).promise;
+      if (!p.textDone) {
+        p.textDone = true;
+        const layer = new pdfjs.TextLayer({
+          textContentSource: p.page.streamTextContent(),
+          container: p.textLayer,
+          viewport: p.viewport,
+        });
+        await layer.render();
+      }
+      p.drawn = true;
+      this.drawMarks(p);
+    })().finally(() => {
+      p.drawing = undefined;
+    });
+    return p.drawing;
+  }
+
+  setMarks(marks: Mark[]): void {
+    this.marks = marks;
+    for (const p of this.pages) this.drawMarks(p);
+  }
+
+  /** A PDF rect as a box in the page element, in CSS pixels. */
+  box(pageIndex: number, rect: number[]) {
+    const p = this.pages[pageIndex];
+    const [x1, y1, x2, y2] = p.viewport.convertToViewportRectangle(rect);
+    return {
+      left: Math.min(x1, x2),
+      top: Math.min(y1, y2),
+      width: Math.abs(x2 - x1),
+      height: Math.abs(y2 - y1),
+    };
+  }
+
+  private drawMarks(p: PageView): void {
+    p.marks.textContent = "";
+    for (const mark of this.marks) {
+      if (mark.pageIndex !== p.index) continue;
+      for (const rect of mark.rects) {
+        const b = this.box(p.index, rect);
+        const el = document.createElement("div");
+        el.className = `pdf-mark pdf-mark-${mark.type}`;
+        el.style.left = `${b.left}px`;
+        el.style.top = `${b.top}px`;
+        el.style.width = `${Math.max(b.width, mark.type === "note" ? 22 : 2)}px`;
+        el.style.height = `${Math.max(b.height, mark.type === "note" ? 22 : 2)}px`;
+        el.style.setProperty("--mark", mark.color || "#ffd400");
+        p.marks.append(el);
+        if (mark.type === "note") break;
+      }
+    }
+  }
+
+  /** The highlight under a tap, when no text is being selected. */
+  private tap(event: MouseEvent): void {
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed) return;
+    const pageEl = (event.target as Element).closest?.(
+      ".pdf-page",
+    ) as HTMLElement | null;
+    if (!pageEl || (event.target as Element).closest(".pdf-overlay > *"))
+      return;
+    const index = Number(pageEl.dataset.page);
+    const r = pageEl.getBoundingClientRect();
+    const x = event.clientX - r.left,
+      y = event.clientY - r.top;
+    for (const mark of [...this.marks].reverse()) {
+      if (mark.pageIndex !== index) continue;
+      const hit = mark.rects.some((rect) => {
+        const b = this.box(index, rect);
+        const slack = mark.type === "note" ? 14 : 3;
+        return (
+          x >= b.left - slack &&
+          x <= b.left + Math.max(b.width, 22) + slack &&
+          y >= b.top - slack &&
+          y <= b.top + Math.max(b.height, mark.type === "note" ? 22 : 0) + slack
+        );
+      });
+      if (hit) {
+        const first = this.box(index, mark.rects[0]);
+        this.onMarkTap?.(
+          mark,
+          new DOMRect(
+            r.left + first.left,
+            r.top + first.top,
+            first.width,
+            first.height,
+          ),
+        );
+        return;
+      }
+    }
+  }
+
+  /** The current text selection in PDF terms, or null. */
+  selection(): Selected | null {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || !selection.rangeCount)
+      return null;
+    const range = selection.getRangeAt(0);
+    const startEl =
+      range.startContainer instanceof Element
+        ? range.startContainer
+        : range.startContainer.parentElement;
+    const pageEl = startEl?.closest(".pdf-page") as HTMLElement | null;
+    if (!pageEl) return null;
+    const index = Number(pageEl.dataset.page);
+    const p = this.pages[index];
+    const pr = pageEl.getBoundingClientRect();
+    // One rect per line, only on the page where the selection starts.
+    const lines: { l: number; t: number; r: number; b: number }[] = [];
+    for (const cr of range.getClientRects()) {
+      if (cr.width < 1 || cr.height < 1) continue;
+      if (cr.top < pr.top - 2 || cr.bottom > pr.bottom + 2) continue;
+      const box = {
+        l: cr.left - pr.left,
+        t: cr.top - pr.top,
+        r: cr.right - pr.left,
+        b: cr.bottom - pr.top,
+      };
+      const same = lines.find(
+        (line) =>
+          Math.abs(line.t - box.t) < box.b - box.t &&
+          Math.abs(line.b - box.b) < box.b - box.t,
+      );
+      if (same) {
+        same.l = Math.min(same.l, box.l);
+        same.r = Math.max(same.r, box.r);
+        same.t = Math.min(same.t, box.t);
+        same.b = Math.max(same.b, box.b);
+      } else lines.push(box);
+    }
+    if (!lines.length) return null;
+    lines.sort((a, b) => a.t - b.t || a.l - b.l);
+    const rects = lines.map((line) => {
+      const [x1, y1] = p.viewport.convertToPdfPoint(line.l, line.b);
+      const [x2, y2] = p.viewport.convertToPdfPoint(line.r, line.t);
+      return [
+        Math.min(x1, x2),
+        Math.min(y1, y2),
+        Math.max(x1, x2),
+        Math.max(y1, y2),
+      ].map((v) => Math.round(v * 1000) / 1000);
+    });
+    const text = selection.toString().replace(/\s+/g, " ").trim();
+    if (!text) return null;
+    const pageHeight = p.page.view[3] - p.page.view[1];
+    const top = pageHeight - Math.max(...rects.map((r) => r[3]));
+    const pageText = p.textLayer.textContent ?? "";
+    const offset = Math.max(0, pageText.indexOf(text.slice(0, 30)));
+    const first = lines[0];
+    const last = lines[lines.length - 1];
+    return {
+      pageIndex: index,
+      pageLabel: this.pageLabel(index),
+      rects,
+      text,
+      sortIndex: `${pad(index, 5)}|${pad(offset, 6)}|${pad(top, 5)}`,
+      box: new DOMRect(
+        pr.left + Math.min(...lines.map((l) => l.l)),
+        pr.top + first.t,
+        Math.max(...lines.map((l) => l.r)) - Math.min(...lines.map((l) => l.l)),
+        last.b - first.t,
+      ),
+    };
+  }
+
+  /** Positioned text of a page, for paragraphs and the quiz. */
+  pageText(index: number): Promise<PageText> {
+    let cached = this.texts.get(index);
+    if (!cached) {
+      cached = (async () => {
+        const page = this.pages[index].page;
+        const content = await page.getTextContent();
+        const runs: TextRun[] = [];
+        for (const item of content.items as any[]) {
+          const t = item.transform as number[] | undefined;
+          if (!item.str || !t) continue;
+          const [a, b, c, d, e, f] = t;
+          if (
+            Math.abs(b) > Math.abs(a) * 0.2 ||
+            Math.abs(c) > Math.abs(d) * 0.2
+          )
+            continue;
+          runs.push({
+            str: String(item.str),
+            x: e,
+            y: f,
+            w: Number(item.width) || 0,
+            h: Math.abs(d) || Number(item.height) || 0,
+          });
+        }
+        const [x0, y0, x1, y1] = page.view;
+        return { pageIndex: index, width: x1 - x0, height: y1 - y0, runs };
+      })();
+      this.texts.set(index, cached);
+    }
+    return cached;
+  }
+
+  /** A layer over a page for cards, in that page's CSS pixels. */
+  overlay(index: number): HTMLElement {
+    return this.pages[index].overlay;
+  }
+
+  scrollToPage(index: number): void {
+    const p = this.pages[Math.min(Math.max(index, 0), this.pages.length - 1)];
+    if (p) this.scroller.scrollTop = p.el.offsetTop - 8;
+  }
+
+  currentPage(): number {
+    const middle = this.scroller.scrollTop + this.scroller.clientHeight / 3;
+    let current = 0;
+    for (const p of this.pages) if (p.el.offsetTop <= middle) current = p.index;
+    return current;
+  }
+
+  private lastReported = -1;
+  private reportPage(): void {
+    const page = this.currentPage();
+    if (page !== this.lastReported) {
+      this.lastReported = page;
+      this.onPageChange?.(page);
+    }
+  }
+
+  destroy(): void {
+    this.observer?.disconnect();
+    void this.pdf?.destroy();
+  }
+}

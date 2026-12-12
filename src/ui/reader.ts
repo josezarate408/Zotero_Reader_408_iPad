@@ -1,0 +1,456 @@
+/**
+ * One paper: the PDF with your highlights (Read), its notes (Notes) and
+ * Quiz me (Quiz).
+ */
+import { button, errorText, h, toast } from "../dom";
+import { PDFView, type Mark, type Selected } from "../pdfview";
+import { WORD_COLOR, definitionComment, isTerm } from "../shared/define";
+import { authorsFromCreators } from "../shared/guide";
+import { addRecentPaper, lastPage, setLastPage } from "../store";
+import {
+  children,
+  createItem,
+  deleteItem,
+  pdfFile,
+  shortCitation,
+  updateItem,
+  type Item,
+} from "../zotero";
+import { closeCards, defineWord, showCard } from "./explain";
+import { renderNotes } from "./notes";
+import { renderQuiz } from "./quiz";
+
+/** The colors you use, as on the Mac. */
+export const COLORS = [
+  { id: "question", label: "Question", color: "#ff6666" },
+  { id: "evidence", label: "Evidence", color: "#5fb236" },
+  { id: "key_point", label: "Key point", color: "#ffd400" },
+  { id: "word", label: "Word I looked up", color: WORD_COLOR },
+  { id: "note", label: "Sticky note", color: "#f19837" },
+] as const;
+
+const labelOf = (color: string) =>
+  COLORS.find((c) => c.color.toLowerCase() === color?.toLowerCase())?.label;
+
+export type Paper = { parent: Item | undefined; attachment: Item };
+
+function toMark(item: Item): Mark | undefined {
+  const d = item.data;
+  if (d.itemType !== "annotation" || !d.annotationPosition) return undefined;
+  if (
+    !["highlight", "underline", "note", "image"].includes(
+      d.annotationType ?? "",
+    )
+  )
+    return undefined;
+  try {
+    const pos = JSON.parse(d.annotationPosition) as {
+      pageIndex?: number;
+      rects?: number[][];
+    };
+    if (!Number.isInteger(pos.pageIndex) || !pos.rects?.length)
+      return undefined;
+    return {
+      key: item.key,
+      type: d.annotationType!,
+      color: d.annotationColor || "#ffd400",
+      pageIndex: pos.pageIndex!,
+      rects: pos.rects,
+      text: d.annotationText ?? "",
+      comment: d.annotationComment ?? "",
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export async function openReader(
+  root: HTMLElement,
+  paper: Paper,
+  goBack: () => void,
+  openSettings: () => void,
+): Promise<void> {
+  const info = paper.parent?.data ?? paper.attachment.data;
+  const title = info.title || paper.attachment.data.title || "Untitled";
+  const citation = paper.parent ? shortCitation(paper.parent.data) : "";
+  const authors = authorsFromCreators(
+    (paper.parent?.data.creators ?? []) as {
+      lastName?: string;
+      name?: string;
+    }[],
+  );
+  addRecentPaper(paper.parent?.key ?? paper.attachment.key);
+
+  const where = h("span", { class: "where" }, citation);
+  const tabs = h("div", { class: "tabs", role: "tablist" });
+  const top = h(
+    "header",
+    { class: "top" },
+    button(
+      "‹ Library",
+      () => {
+        cleanup();
+        goBack();
+      },
+      { class: "back" },
+    ),
+    h(
+      "div",
+      { class: "title-block" },
+      h("b", { class: "paper-title" }, title),
+      where,
+    ),
+    tabs,
+  );
+  const readPane = h("div", { class: "pane read-pane" });
+  const notesPane = h("div", { class: "pane notes-pane", hidden: true });
+  const quizPane = h("div", { class: "pane quiz-pane", hidden: true });
+  root.replaceChildren(
+    top,
+    h("main", { class: "reader" }, readPane, notesPane, quizPane),
+  );
+
+  let current = "read";
+  const show = (name: string) => {
+    current = name;
+    readPane.hidden = name !== "read";
+    notesPane.hidden = name !== "notes";
+    quizPane.hidden = name !== "quiz";
+    for (const b of tabs.querySelectorAll("button"))
+      b.setAttribute("aria-selected", String(b.dataset.tab === name));
+    if (name === "notes") void renderNotes(notesPane, paper);
+    if (name === "quiz" && !quizPane.childElementCount)
+      renderQuiz(quizPane, {
+        view,
+        title,
+        words: () =>
+          annotations.filter(
+            (a) => a.color.toLowerCase() === WORD_COLOR && isTerm(a.text),
+          ),
+        goTo: (pageIndex) => {
+          show("read");
+          view.scrollToPage(pageIndex);
+        },
+        openSettings,
+      });
+  };
+  for (const [name, label] of [
+    ["read", "Read"],
+    ["notes", "Notes"],
+    ["quiz", "Quiz"],
+  ]) {
+    const b = button(label, () => show(name), {
+      role: "tab",
+      "data-tab": name,
+    });
+    tabs.append(b);
+  }
+
+  const status = h(
+    "p",
+    { class: "loading", role: "status" },
+    "Downloading the PDF from Zotero…",
+  );
+  readPane.append(status);
+  const scroller = h("div", { class: "pdf-host" });
+  const view = new PDFView(scroller);
+  let annotations: Mark[] = [];
+  const versions = new Map<string, number>();
+
+  const cleanup = () => {
+    document.removeEventListener("selectionchange", onSelection);
+    closeRing();
+    closeCards();
+    view.destroy();
+  };
+
+  try {
+    const [file, kids] = await Promise.all([
+      pdfFile(paper.attachment.key),
+      children(paper.attachment.key),
+    ]);
+    status.textContent = "Opening…";
+    readPane.append(scroller);
+    await view.open(file);
+    status.remove();
+    for (const k of kids) versions.set(k.key, k.version);
+    annotations = kids.map(toMark).filter((m): m is Mark => !!m);
+    view.setMarks(annotations);
+    view.scrollToPage(lastPage(paper.attachment.key));
+  } catch (error) {
+    status.className = "error";
+    status.textContent = errorText(error);
+    if (/file|404/i.test(status.textContent))
+      status.textContent +=
+        " This PDF may not be in Zotero's online storage (it has to open in the Zotero iPad app too).";
+    return;
+  }
+  const updateWhere = (page: number) => {
+    where.textContent = `${citation ? `${citation} · ` : ""}p. ${view.pageLabel(page)} / ${view.numPages}`;
+    setLastPage(paper.attachment.key, page);
+  };
+  view.onPageChange = updateWhere;
+  updateWhere(view.currentPage());
+  show(current);
+
+  // ---- The color ring on a selection ----
+  let ring: HTMLElement | undefined;
+  let selectionTimer: number | undefined;
+  function closeRing() {
+    ring?.remove();
+    ring = undefined;
+  }
+  function onSelection() {
+    window.clearTimeout(selectionTimer);
+    selectionTimer = window.setTimeout(() => {
+      const selected = view.selection();
+      if (!selected) return closeRing();
+      openRing(selected);
+    }, 450);
+  }
+  document.addEventListener("selectionchange", onSelection);
+
+  const openRing = (selected: Selected) => {
+    closeRing();
+    const el = h("div", {
+      class: "ring",
+      role: "toolbar",
+      "aria-label": "Highlight colors",
+    });
+    for (const c of COLORS) {
+      const dot = button("", () => void choose(c.id, selected), {
+        class: "dot",
+        title: c.label,
+        "aria-label": c.label,
+      });
+      dot.style.setProperty("--dot", c.color);
+      el.append(dot);
+    }
+    el.append(
+      button(
+        "Explain",
+        () => {
+          closeRing();
+          window.getSelection()?.removeAllRanges();
+          showCard({
+            view,
+            target: selected,
+            mode: "explain",
+            title,
+            authors,
+            onSettings: openSettings,
+          });
+        },
+        { class: "explain" },
+      ),
+    );
+    // Below the selection (iPadOS shows its own menu above it).
+    const below = selected.box.bottom + 14;
+    const fits = below + 60 < window.innerHeight;
+    const wanted = fits ? below : selected.box.top - 66;
+    // Always somewhere on screen, even for a selection scrolled out of view.
+    el.style.top = `${Math.min(Math.max(70, wanted), window.innerHeight - 70)}px`;
+    el.style.left = `${Math.min(
+      Math.max(8, selected.box.left),
+      window.innerWidth - 330,
+    )}px`;
+    document.body.append(el);
+    ring = el;
+  };
+
+  const choose = async (id: string, selected: Selected) => {
+    closeRing();
+    window.getSelection()?.removeAllRanges();
+    const color = COLORS.find((c) => c.id === id)!.color;
+    try {
+      if (id === "note") {
+        const text = await askNote();
+        if (text === undefined) return;
+        const top = Math.max(...selected.rects.map((r) => r[3]));
+        const saved = await createItem({
+          itemType: "annotation",
+          parentItem: paper.attachment.key,
+          annotationType: "note",
+          annotationComment: text,
+          annotationColor: color,
+          annotationPageLabel: selected.pageLabel,
+          annotationSortIndex: selected.sortIndex,
+          annotationPosition: JSON.stringify({
+            pageIndex: selected.pageIndex,
+            rects: [[10, top - 22, 32, top]],
+          }),
+          tags: [],
+        } as never);
+        addMark(saved);
+        return toast("Sticky note saved to Zotero");
+      }
+      const saved = await createItem({
+        itemType: "annotation",
+        parentItem: paper.attachment.key,
+        annotationType: "highlight",
+        annotationText: selected.text,
+        annotationComment: "",
+        annotationColor: color,
+        annotationPageLabel: selected.pageLabel,
+        annotationSortIndex: selected.sortIndex,
+        annotationPosition: JSON.stringify({
+          pageIndex: selected.pageIndex,
+          rects: selected.rects,
+        }),
+        tags: [],
+      } as never);
+      addMark(saved);
+      toast(`${labelOf(color)} highlight saved to Zotero`);
+      if (id === "word" && isTerm(selected.text)) {
+        // A word to remember: look it up and keep the definition on it.
+        showCard({
+          view,
+          target: selected,
+          mode: "define",
+          title,
+          onSettings: openSettings,
+        });
+        try {
+          const d = await defineWord(view, selected, title);
+          const comment = definitionComment(d);
+          const version = await updateItem(
+            saved.key,
+            versions.get(saved.key) ?? saved.version,
+            {
+              annotationComment: comment,
+            },
+          );
+          versions.set(saved.key, version);
+          const mark = annotations.find((m) => m.key === saved.key);
+          if (mark) mark.comment = comment;
+        } catch {
+          /* The card shows any problem; the highlight is kept. */
+        }
+      }
+    } catch (error) {
+      toast(errorText(error));
+    }
+  };
+
+  const addMark = (item: Item) => {
+    versions.set(item.key, item.version);
+    const mark = toMark(item);
+    if (mark) {
+      annotations.push(mark);
+      view.setMarks(annotations);
+    }
+  };
+
+  // ---- Tapping a highlight ----
+  view.onMarkTap = (mark, box) => {
+    closeRing();
+    closeCards();
+    const menu = h("div", { class: "mark-menu", role: "menu" });
+    const done = () => {
+      menu.remove();
+      document.removeEventListener("pointerdown", outside, true);
+    };
+    const outside = (e: Event) => {
+      if (!menu.contains(e.target as Node)) done();
+    };
+    if (mark.comment)
+      menu.append(h("p", { class: "mark-comment" }, mark.comment));
+    const target = {
+      pageIndex: mark.pageIndex,
+      rects: mark.rects,
+      text: mark.text,
+    };
+    if (mark.text) {
+      menu.append(
+        button("Explain", () => {
+          done();
+          showCard({
+            view,
+            target,
+            mode: "explain",
+            title,
+            authors,
+            onSettings: openSettings,
+          });
+        }),
+      );
+      if (mark.color.toLowerCase() === WORD_COLOR && isTerm(mark.text))
+        menu.append(
+          button("Definition", () => {
+            done();
+            const [plain, inPaper] = mark.comment.split("\nIn this paper: ");
+            showCard({
+              view,
+              target,
+              mode: "define",
+              title,
+              saved: mark.comment
+                ? { plain, inPaper: inPaper ?? "" }
+                : undefined,
+              onSettings: openSettings,
+            });
+          }),
+        );
+    }
+    menu.append(
+      button(
+        "Delete",
+        async () => {
+          done();
+          if (!confirm("Delete this highlight from Zotero?")) return;
+          try {
+            await deleteItem(mark.key, versions.get(mark.key) ?? 0);
+            annotations = annotations.filter((m) => m.key !== mark.key);
+            view.setMarks(annotations);
+            toast("Deleted");
+          } catch (error) {
+            toast(errorText(error));
+          }
+        },
+        { class: "danger" },
+      ),
+    );
+    menu.style.top = `${Math.min(box.bottom + 8, window.innerHeight - 160)}px`;
+    menu.style.left = `${Math.min(Math.max(8, box.left), window.innerWidth - 240)}px`;
+    document.body.append(menu);
+    setTimeout(
+      () => document.addEventListener("pointerdown", outside, true),
+      0,
+    );
+  };
+}
+
+/** A small box for typing a sticky note. */
+function askNote(): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const area = h("textarea", {
+      rows: 4,
+      placeholder: "Write your note…",
+      "aria-label": "Note",
+    });
+    const finish = (value: string | undefined) => {
+      dialog.remove();
+      resolve(value);
+    };
+    const dialog = h(
+      "div",
+      { class: "sheet-backdrop" },
+      h(
+        "div",
+        { class: "sheet", role: "dialog", "aria-label": "Sticky note" },
+        h("h3", {}, "Sticky note"),
+        area,
+        h(
+          "div",
+          { class: "sheet-actions" },
+          button("Cancel", () => finish(undefined)),
+          button("Save", () => finish(area.value.trim() || undefined), {
+            class: "primary",
+          }),
+        ),
+      ),
+    );
+    document.body.append(dialog);
+    area.focus();
+  });
+}
