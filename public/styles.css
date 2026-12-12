@@ -262,6 +262,12 @@ textarea {
 .pdf-overlay > * {
   pointer-events: auto;
 }
+/* A page holding a card (Explain, Define) draws it past its own edge and
+   above the next page; other pages skip off-screen drawing (see .pdf-page). */
+.pdf-page:has(.pdf-overlay > *) {
+  content-visibility: visible;
+  z-index: 5;
+}
 .pdf-mark {
   position: absolute;
   background: var(--mark);
