@@ -19,7 +19,7 @@ It is a web app: open it in Safari and add it to your Home Screen. It does not r
 
 Tap a highlight (finger or Pencil) to explain it again, see its definition or delete it.
 
-Both the strip and Pencil selecting can be turned off in **Settings → Reading**. Showing titles by hovering the Pencil needs an iPad with Pencil hover (recent iPad Pro and iPad Air); press and hold works on every iPad.
+With the Pencil, sweep over words to select them; drag it in a margin or between paragraphs to scroll. Both the strip and Pencil selecting can be turned off in **Settings → Reading**. Showing titles by hovering the Pencil needs an iPad with Pencil hover (recent iPad Pro and iPad Air); press and hold works on every iPad.
 
 **Search.** The magnifier (or ⌘F on a keyboard) finds a word or phrase in the whole PDF; matches are marked on the pages, with ‹ › to move between them.
 

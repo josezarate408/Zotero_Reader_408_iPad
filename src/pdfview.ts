@@ -645,10 +645,25 @@ export class PDFView {
     const onPage = (e: Event) =>
       !!(e.target as Element).closest?.(".pdf-page") &&
       !(e.target as Element).closest(".pdf-overlay > *");
+    // The Pencil selects when it lands on words; on a margin or the space
+    // between paragraphs it scrolls like a finger. A few points above and
+    // below count, so landing between two lines of text still selects.
+    const onWords = (x: number, y: number) =>
+      [0, -7, 7].some((dy) => {
+        const el = document.elementFromPoint(x, y + dy);
+        return (
+          !!el &&
+          el.tagName === "SPAN" &&
+          !!el.closest(".textLayer") &&
+          !!el.textContent?.trim()
+        );
+      });
     this.scroller.addEventListener(
       "touchstart",
       (e) => {
-        if (this.penSelects && isStylus(e) && onPage(e)) e.preventDefault();
+        if (!this.penSelects || !isStylus(e) || !onPage(e)) return;
+        const t = e.changedTouches[0];
+        if (onWords(t.clientX, t.clientY)) e.preventDefault();
       },
       { passive: false },
     );
@@ -666,6 +681,7 @@ export class PDFView {
       });
     this.scroller.addEventListener("pointerdown", (e) => {
       if (e.pointerType !== "pen" || !this.penSelects || !onPage(e)) return;
+      if (!onWords(e.clientX, e.clientY)) return;
       e.preventDefault();
       this.pen = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
       this.startHolding?.();

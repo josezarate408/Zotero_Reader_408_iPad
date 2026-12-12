@@ -260,7 +260,7 @@ export function renderSettings(root: HTMLElement, done: () => void): void {
         ),
         toggle(
           "Apple Pencil selects text",
-          "Sweep the Pencil over words to select them at once; your finger still scrolls. Turn off to let the Pencil scroll.",
+          "Sweep the Pencil over words to select them at once. Drag the Pencil in a margin or between paragraphs to scroll. Turn off to let the Pencil always scroll (then press and hold to select, as with a finger).",
           pencilSelects(),
           setPencilSelects,
         ),
