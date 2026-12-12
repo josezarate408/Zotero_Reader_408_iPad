@@ -49,6 +49,7 @@ export function zoteroAccount(): ZoteroAccount | undefined {
   };
 }
 export function saveZoteroAccount(account: ZoteroAccount | undefined): void {
+  if (account) keepStorage();
   write("zoteroKey", account?.key ?? "");
   write("zoteroUser", account ? String(account.userID) : "");
   write("zoteroName", account?.username ?? "");
@@ -111,4 +112,30 @@ export function pencilSelects(): boolean {
 }
 export function setPencilSelects(on: boolean): void {
   write("pencilSelect", on ? "" : "off");
+}
+
+/** Whether this browser lets the app keep anything between visits. */
+export function storageWorks(): boolean {
+  try {
+    const probe = `${PREFIX}probe`;
+    localStorage.setItem(probe, "1");
+    const ok = localStorage.getItem(probe) === "1";
+    localStorage.removeItem(probe);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** True when opened from the Home Screen icon rather than a Safari tab. */
+export function fromHomeScreen(): boolean {
+  return (
+    (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+    window.matchMedia?.("(display-mode: standalone)").matches === true
+  );
+}
+
+/** Asks Safari to keep this app's saved data instead of clearing it. */
+export function keepStorage(): void {
+  void navigator.storage?.persist?.().catch(() => false);
 }

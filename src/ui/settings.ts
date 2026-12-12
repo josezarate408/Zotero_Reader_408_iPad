@@ -14,6 +14,8 @@ import {
   railOn,
   setPencilSelects,
   setRailOn,
+  fromHomeScreen,
+  storageWorks,
   zoteroAccount,
 } from "../store";
 import { checkKey } from "../zotero";
@@ -35,6 +37,25 @@ function toggle(
     box,
     h("span", {}, h("b", {}, label), h("small", {}, detail)),
   );
+}
+
+/** Why keys might not be remembered, shown at the top of Settings. */
+function storageNotice(): HTMLElement | null {
+  if (!storageWorks())
+    return h(
+      "p",
+      { class: "storage-note bad", role: "alert" },
+      h("b", {}, "Safari isn't letting this app save anything, "),
+      "so your keys will be forgotten when you close it. This happens in a Private tab, or when Settings → Apps → Safari → “Block All Cookies” is on. Use a normal tab (or the Home Screen icon) and switch that setting off.",
+    );
+  if (!fromHomeScreen())
+    return h(
+      "p",
+      { class: "storage-note", role: "note" },
+      h("b", {}, "You're in a Safari tab. "),
+      "Keys saved here aren't shared with the Home Screen icon, and Safari may clear them if you don't visit for a while. For keys that stay put: Share → Add to Home Screen, open the app from that icon, and enter your keys there once.",
+    );
+  return null;
 }
 
 export function renderSettings(root: HTMLElement, done: () => void): void {
@@ -186,6 +207,7 @@ export function renderSettings(root: HTMLElement, done: () => void): void {
     h(
       "main",
       { class: "settings" },
+      storageNotice(),
       h(
         "section",
         {},

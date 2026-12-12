@@ -969,3 +969,16 @@ button.link {
   user-select: none;
   -webkit-touch-callout: none;
 }
+.storage-note {
+  max-width: 680px;
+  margin: 0 auto 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #eef4ff;
+  color: #1d3b6e;
+  font-size: 14px;
+}
+.storage-note.bad {
+  background: #fdecec;
+  color: #7a1d1d;
+}
