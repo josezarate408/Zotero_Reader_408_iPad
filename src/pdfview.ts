@@ -72,6 +72,8 @@ export class PDFView {
   onPageChange?: (pageIndex: number) => void;
   /** After the pages are laid out again (first open, rotation). */
   onLayout?: () => void;
+  /** Reports a page's text layer: how much text it has, or why it failed. */
+  onTextLayer?: (pageIndex: number, chars: number, error?: string) => void;
   /** After the Pencil finishes drawing a selection. */
   onPenSelection?: () => void;
   /** Whether sweeping the Pencil over text selects it. */
@@ -221,12 +223,24 @@ export class PDFView {
       }).promise;
       if (!p.textDone) {
         p.textDone = true;
-        const layer = new pdfjs.TextLayer({
-          textContentSource: p.page.streamTextContent(),
-          container: p.textLayer,
-          viewport: p.viewport,
-        });
-        await layer.render();
+        try {
+          const layer = new pdfjs.TextLayer({
+            textContentSource: p.page.streamTextContent(),
+            container: p.textLayer,
+            viewport: p.viewport,
+          });
+          await layer.render();
+          this.onTextLayer?.(
+            p.index,
+            (p.textLayer.textContent ?? "").replace(/\s+/g, "").length,
+          );
+        } catch (error) {
+          this.onTextLayer?.(
+            p.index,
+            0,
+            error instanceof Error ? error.message : String(error),
+          );
+        }
       }
       p.drawn = true;
       this.drawMarks(p);

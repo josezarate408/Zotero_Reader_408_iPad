@@ -164,6 +164,31 @@ export async function openReader(
   const scroller = h("div", { class: "pdf-host" });
   const view = new PDFView(scroller);
   view.penSelects = pencilSelects();
+  // Pages with no selectable text: a scan, or a text layer Safari failed on.
+  const textPages = new Map<number, number>();
+  let textWarned = false;
+  view.onTextLayer = (pageIndex, chars, error) => {
+    if (textWarned) return;
+    if (error) {
+      textWarned = true;
+      return toast(
+        `Text on page ${pageIndex + 1} could not be prepared for selecting: ${error}`,
+      );
+    }
+    textPages.set(pageIndex, chars);
+    const counts = [...textPages.values()];
+    if (counts.some((n) => n > 40)) return void (textWarned = true);
+    if (counts.length >= Math.min(3, view.numPages)) {
+      textWarned = true;
+      readPane.prepend(
+        h(
+          "p",
+          { class: "scan-note", role: "status" },
+          "This PDF is a scanned image: its pages have no text, so words can't be selected or highlighted (on the Mac too). Running text recognition (OCR) on it makes it selectable, for example with Preview's or Adobe's OCR, then replace the file in Zotero.",
+        ),
+      );
+    }
+  };
   let rail: Rail | undefined;
   let annotations: Mark[] = [];
   const versions = new Map<string, number>();

@@ -955,3 +955,11 @@ button.link {
   color: var(--muted);
   font-size: 14px;
 }
+.scan-note {
+  margin: 0;
+  padding: 10px 16px;
+  background: #fff4d6;
+  color: #5a4300;
+  font-size: 14px;
+  border-bottom: 1px solid #f0dca0;
+}
