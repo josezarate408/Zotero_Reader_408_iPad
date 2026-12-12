@@ -19,6 +19,8 @@ import {
   batterySaver,
   pageColor,
   setPageColor,
+  setTextSize,
+  textSize,
   keepHeadings,
   keptHeadings,
 } from "../store";
@@ -227,10 +229,10 @@ export async function openReader(
     searchBar?.querySelector<HTMLButtonElement>(".link")?.click();
 
   // Page color: original, sepia or dark, picked from a small menu.
-  const colorButton = button("", () => togglePageColors(), {
+  const colorButton = button("Aa", () => togglePageColors(), {
     class: "page-color-button",
-    "aria-label": "Page color",
-    title: "Page color",
+    "aria-label": "Text size and page color",
+    title: "Text size and page color",
   });
   colorButton.dataset.color = pageColor();
   let colorMenu: HTMLElement | undefined;
@@ -240,7 +242,37 @@ export async function openReader(
       colorMenu = undefined;
       return;
     }
-    const menu = h("div", { class: "page-color-menu", role: "menu" });
+    // Text size: A− / A+ in steps of a quarter, from fit-to-width to 3×.
+    const sizeLabel = h("span", { class: "size-label" });
+    const showSize = () =>
+      (sizeLabel.textContent = `${Math.round(view.zoomLevel * 100)}%`);
+    const resize = (step: number) => {
+      const next = Math.min(Math.max(view.zoomLevel + step, 1), 3);
+      view.setZoom(next);
+      setTextSize(view.zoomLevel);
+      showSize();
+    };
+    showSize();
+    const sizeRow = h(
+      "div",
+      { class: "size-row" },
+      h("b", {}, "Text size"),
+      button("A−", () => resize(-0.25), {
+        class: "size-smaller",
+        "aria-label": "Smaller text",
+      }),
+      sizeLabel,
+      button("A+", () => resize(0.25), {
+        class: "size-bigger",
+        "aria-label": "Bigger text",
+      }),
+    );
+    const menu = h(
+      "div",
+      { class: "page-color-menu", role: "menu" },
+      sizeRow,
+      h("b", { class: "menu-head" }, "Page color"),
+    );
     for (const c of PAGE_COLORS) {
       const item = button(
         "",
@@ -360,6 +392,8 @@ export async function openReader(
   view.penSelects = pencilSelects();
   view.lowPower = batterySaver();
   view.setPageColor(pageColor());
+  view.setZoom(textSize());
+  view.onZoom = (level) => setTextSize(level);
   view.headingCache = {
     get: () => keptHeadings<Heading>(paper.attachment.key),
     set: (list) => keepHeadings(paper.attachment.key, list),

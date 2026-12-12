@@ -174,6 +174,14 @@ export function pageColor(): "original" | "sepia" | "dark" {
 export function setPageColor(color: "original" | "sepia" | "dark"): void {
   write("pageColor", color === "original" ? "" : color);
 }
+/** Text size: 1 fits pages to the screen's width. */
+export function textSize(): number {
+  const n = Number(get("textSize"));
+  return n >= 1 && n <= 3 ? n : 1;
+}
+export function setTextSize(n: number): void {
+  write("textSize", n === 1 ? "" : String(n));
+}
 /** Battery saver: pages drawn at a lower resolution. */
 export function batterySaver(): boolean {
   return get("batterySaver") === "on";

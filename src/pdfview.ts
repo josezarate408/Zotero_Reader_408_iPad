@@ -148,6 +148,7 @@ export class PDFView {
       this.tapAt(e.clientX, e.clientY, e.target as Element);
     });
     this.listenForPencil();
+    this.listenForPinch();
     let resizeTimer: number | undefined;
     this.onResize = () => {
       window.clearTimeout(resizeTimer);
@@ -200,7 +201,24 @@ export class PDFView {
       1,
     );
     const room = Math.max(this.scroller.clientWidth - 32, 200);
-    return Math.min(Math.max(room / widest, 0.5), 2.5);
+    const fit = Math.min(Math.max(room / widest, 0.5), 2.5);
+    return fit * this.zoom;
+  }
+
+  private zoom = 1;
+  /** Text size: 1 fits the page to the screen's width; up to 3 times. */
+  get zoomLevel(): number {
+    return this.zoom;
+  }
+  /**
+   * Draws the pages again at a new size, keeping the point under `at`
+   * (screen coordinates; the middle of the screen if not given) in place.
+   */
+  setZoom(level: number, at?: { x: number; y: number }): void {
+    const next = Math.min(Math.max(Math.round(level * 20) / 20, 1), 3);
+    if (Math.abs(next - this.zoom) < 0.01 && this.pages.length) return;
+    this.zoom = next;
+    if (this.pages.length) void this.relayout(at);
   }
 
   private build(pages: PDFPageProxy[]): void {
@@ -257,13 +275,42 @@ export class PDFView {
     this.onLayout?.();
   }
 
-  private async relayout(): Promise<void> {
+  private async relayout(at?: { x: number; y: number }): Promise<void> {
     if (!this.pages.length) return;
-    const current = this.currentPage();
     const next = this.fitScale(this.pages.map((p) => p.page));
     if (Math.abs(next - this.scale) < 0.02) return;
+    // The page under the point and where on it, to keep it there.
+    const box = this.scroller.getBoundingClientRect();
+    const px = (at?.x ?? box.left + box.width / 2) - box.left;
+    const py = (at?.y ?? box.top + box.height / 3) - box.top;
+    const contentY = this.scroller.scrollTop + py;
+    const index = this.pageAtY(contentY);
+    const old = this.pages[index];
+    const fy = (contentY - old.el.offsetTop) / old.el.offsetHeight;
+    const fx =
+      (this.scroller.scrollLeft + px - old.el.offsetLeft) / old.el.offsetWidth;
+    for (const p of this.pages) p.task?.cancel();
     this.build(this.pages.map((p) => p.page));
-    this.scrollToPage(current);
+    const page = this.pages[index];
+    this.scroller.scrollTop =
+      page.el.offsetTop + fy * page.el.offsetHeight - py;
+    this.scroller.scrollLeft =
+      page.el.offsetLeft + fx * page.el.offsetWidth - px;
+  }
+
+  /** The page at a height in the scrolling content. */
+  private pageAtY(y: number): number {
+    let lo = 0,
+      hi = this.tops.length - 1,
+      found = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.tops[mid] <= y) {
+        found = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
+    }
+    return found;
   }
 
   /**
@@ -311,9 +358,12 @@ export class PDFView {
     p.drawing = (async () => {
       // The iPad's screen has 2 pixels per point; battery saver draws 1.25,
       // under half the pixels, a little softer.
+      // Large pages (zoomed in) are drawn at fewer pixels per point: iPad
+      // Safari refuses canvases over about 16 million pixels.
       const ratio = Math.min(
         window.devicePixelRatio || 1,
         this.lowPower ? 1.25 : 2,
+        Math.sqrt(14e6 / Math.max(1, p.viewport.width * p.viewport.height)),
       );
       p.canvas.width = Math.floor(p.viewport.width * ratio);
       p.canvas.height = Math.floor(p.viewport.height * ratio);
@@ -670,6 +720,57 @@ export class PDFView {
     this.scroller.addEventListener("pointerup", finish);
     this.scroller.addEventListener("pointercancel", finish);
   }
+
+  /**
+   * Two-finger pinch: the pages grow or shrink under the fingers straight
+   * away (a cheap stretch), and are drawn again sharply when they lift.
+   * Safari's own page zoom is turned off for the pages in the CSS
+   * (touch-action), so these touches come here.
+   */
+  private listenForPinch(): void {
+    let pinch: { d0: number; x: number; y: number; scale: number } | undefined;
+    const spread = (t: TouchList) =>
+      Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const middle = (t: TouchList) => ({
+      x: (t[0].clientX + t[1].clientX) / 2,
+      y: (t[0].clientY + t[1].clientY) / 2,
+    });
+    this.scroller.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches.length !== 2) return;
+        const m = middle(e.touches);
+        pinch = { d0: spread(e.touches) || 1, ...m, scale: 1 };
+        const box = this.scroller.getBoundingClientRect();
+        this.scroller.style.transformOrigin = `${m.x - box.left}px ${m.y - box.top}px`;
+      },
+      { passive: true },
+    );
+    this.scroller.addEventListener(
+      "touchmove",
+      (e) => {
+        if (!pinch || e.touches.length !== 2) return;
+        const wanted = this.zoom * (spread(e.touches) / pinch.d0);
+        pinch.scale = Math.min(Math.max(wanted, 1), 3) / this.zoom;
+        this.scroller.style.transform = `scale(${pinch.scale})`;
+      },
+      { passive: true },
+    );
+    const end = (e: TouchEvent) => {
+      if (!pinch || e.touches.length >= 2) return;
+      const { x, y, scale } = pinch;
+      pinch = undefined;
+      this.scroller.style.transform = "";
+      if (Math.abs(scale - 1) > 0.04) {
+        this.setZoom(this.zoom * scale, { x, y });
+        this.onZoom?.(this.zoom);
+      }
+    };
+    this.scroller.addEventListener("touchend", end);
+    this.scroller.addEventListener("touchcancel", end);
+  }
+  /** After a pinch changed the text size. */
+  onZoom?: (level: number) => void;
 
   /** True while the Pencil is drawing a selection. */
   get penDrawing(): boolean {

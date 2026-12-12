@@ -231,7 +231,9 @@ textarea {
 .pdf-host {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  overflow: auto;
+  /* Scrolling stays Safari's; pinching is the reader's own text size. */
+  touch-action: pan-x pan-y;
   -webkit-overflow-scrolling: touch;
   padding: 12px 0 40px;
 }
@@ -1286,4 +1288,45 @@ button.link {
 }
 .pdf-host[data-page-color="dark"] .pdf-hit {
   mix-blend-mode: screen;
+}
+.page-color-button {
+  font-family: Georgia, serif;
+  font-weight: 600;
+  font-size: 15px;
+  color: #433422;
+}
+.page-color-button[data-color="dark"] {
+  color: #d9d3c7;
+}
+.size-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 10px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.size-row b {
+  flex: 1;
+}
+.size-row button {
+  min-width: 48px;
+  font-family: Georgia, serif;
+  font-weight: 600;
+}
+.size-row .size-smaller {
+  font-size: 13px;
+}
+.size-row .size-bigger {
+  font-size: 19px;
+}
+.size-label {
+  min-width: 3.2em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.menu-head {
+  padding: 4px 6px 0;
+  font-size: 13px;
+  color: var(--muted);
 }
