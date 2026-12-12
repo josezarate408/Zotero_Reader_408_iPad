@@ -25,6 +25,7 @@ import {
   type QuizQuestion,
 } from "../shared/quizModel";
 import { segmentPages } from "../shared/segmenter";
+import { chapterScores, setChapterScore } from "../store";
 import {
   chapterAt,
   chaptersFrom,
@@ -35,6 +36,7 @@ import {
 type Options = {
   view: PDFView;
   title: string;
+  attachmentKey: string;
   words: () => Mark[];
   goTo: (pageIndex: number) => void;
   openSettings: () => void;
@@ -48,66 +50,100 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
 
   const start = () => (book ? chooseChapter() : startPaper());
 
-  /** A book is quizzed one chapter at a time: pick which. */
+  let chapters: Chapter[] = [];
+  const idOf = (c: Chapter) => `${c.start}-${c.end}`;
+  const pagesOf = (c: Chapter) =>
+    c.start === c.end
+      ? `p. ${view.pageLabel(c.start)}`
+      : `pp. ${view.pageLabel(c.start)}–${view.pageLabel(c.end)}`;
+  const quizChapter = (c: Chapter) => {
+    chapter = c;
+    void run();
+  };
+
+  /**
+   * A book is quizzed one chapter at a time. This is its home: every
+   * chapter with your last score, the one you're reading suggested first.
+   */
   const chooseChapter = async () => {
-    pane.replaceChildren(
-      h("p", { class: "loading", role: "status" }, "Finding the chapters…"),
-    );
-    const chapters = chaptersFrom(await view.headings(), view.numPages);
+    controller?.abort();
+    if (!chapters.length) {
+      pane.replaceChildren(
+        h("p", { class: "loading", role: "status" }, "Finding the chapters…"),
+      );
+      chapters = chaptersFrom(await view.headings(), view.numPages);
+    }
+    const scores = chapterScores(options.attachmentKey);
     const reading = chapterAt(chapters, view.lastPage);
-    const list = h("div", { class: "chapter-list" });
-    for (const c of chapters) {
-      const pages =
-        c.start === c.end
-          ? `p. ${view.pageLabel(c.start)}`
-          : `pp. ${view.pageLabel(c.start)}–${view.pageLabel(c.end)}`;
+    const done = chapters.filter((c) => scores[idOf(c)]).length;
+    const next =
+      chapters.find((c) => !scores[idOf(c)] && c === reading) ??
+      chapters.find((c) => !scores[idOf(c)]);
+    const list = h("div", { class: "chapter-list", role: "list" });
+    chapters.forEach((c, n) => {
       const words = options
         .words()
         .filter((m) => m.pageIndex >= c.start && m.pageIndex <= c.end).length;
-      list.append(
-        button(
-          "",
-          () => {
-            chapter = c;
-            void run();
-          },
-          { class: `chapter${c === reading ? " reading" : ""}` },
-        ),
-      );
-      (list.lastChild as HTMLElement).append(
-        h("b", {}, c.title),
+      const score = scores[idOf(c)];
+      const status = score
+        ? h(
+            "span",
+            {
+              class: `chapter-score ${score.right / Math.max(1, score.total) >= 0.8 ? "good" : "low"}`,
+            },
+            `${score.right}/${score.total}`,
+          )
+        : h("span", { class: "chapter-score none" }, "Not yet");
+      const row = button("", () => quizChapter(c), {
+        class: `chapter${c === reading ? " reading" : ""}${score ? " done" : ""}`,
+        role: "listitem",
+      });
+      row.append(
+        h("span", { class: "chapter-n" }, String(n + 1)),
         h(
-          "small",
-          {},
-          `${pages}${words ? ` · ${words} purple word${words > 1 ? "s" : ""}` : ""}${c === reading ? " · you're reading this" : ""}`,
+          "span",
+          { class: "chapter-text" },
+          h("b", {}, c.title),
+          h(
+            "small",
+            {},
+            `${pagesOf(c)}${words ? ` · ${words} purple word${words > 1 ? "s" : ""}` : ""}${c === reading ? " · you're reading this" : ""}`,
+          ),
         ),
+        status,
       );
-    }
+      list.append(row);
+    });
+    const bar = h("div", { class: "chapter-bar" }, h("i", {}));
+    (bar.firstChild as HTMLElement).style.width =
+      `${(100 * done) / chapters.length}%`;
     pane.replaceChildren(
       h(
         "div",
-        { class: "quiz-start" },
-        h("h2", {}, "Quiz me on a chapter"),
+        { class: "quiz-start chapters-tab" },
+        h("h2", {}, "Chapters"),
         h(
           "p",
           {},
-          `This is a book (${view.numPages} pages), so the quiz covers one chapter at a time: a question for each section of the chapter, plus the words you highlighted in purple there.`,
+          `This is a book (${view.numPages} pages), so you're quizzed one chapter at a time: a question for each section of the chapter, plus the words you highlighted in purple there. Tap any chapter to take its quiz.`,
         ),
-        reading
+        h(
+          "p",
+          { class: "chapter-progress" },
+          `${done} of ${chapters.length} chapters quizzed`,
+        ),
+        bar,
+        next
           ? button(
-              `Quiz the chapter I'm reading: ${reading.title}`,
-              () => {
-                chapter = reading;
-                void run();
-              },
+              `${done ? "Next" : "Start with"}: ${next.title}`,
+              () => quizChapter(next),
               { class: "primary" },
             )
-          : null,
-        h("h3", { class: "chapter-head" }, "Or choose a chapter"),
+          : h("p", { class: "verdict right" }, "✓ Every chapter quizzed"),
         list,
       ),
     );
-    list.querySelector(".reading")?.scrollIntoView({ block: "center" });
+    list.querySelector(".reading")?.scrollIntoView({ block: "nearest" });
   };
 
   const startPaper = () =>
@@ -128,8 +164,17 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
   let questions: QuizQuestion[] = [];
   let score = 0;
 
+  const backToChapters = () =>
+    button("‹ All chapters", () => void chooseChapter(), {
+      class: "link back-chapters",
+    });
   const loading = (text: string) =>
-    pane.replaceChildren(h("p", { class: "loading", role: "status" }, text));
+    pane.replaceChildren(
+      ...nodes(
+        chapter ? backToChapters() : null,
+        h("p", { class: "loading", role: "status" }, text),
+      ),
+    );
 
   const run = async () => {
     if (!aiReady()) {
@@ -316,10 +361,11 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
       h(
         "div",
         { class: "question" },
+        chapter ? backToChapters() : null,
         h(
           "p",
           { class: "progress" },
-          `${q.part} · ${index + 1} of ${questions.length}`,
+          `${chapter ? `${chapter.title} · ` : ""}${q.part} · ${index + 1} of ${questions.length}`,
         ),
         h("h3", {}, q.question),
         optionsList,
@@ -329,10 +375,24 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
   };
 
   const finish = () => {
+    let next: Chapter | undefined;
+    if (chapter) {
+      setChapterScore(options.attachmentKey, idOf(chapter), {
+        right: score,
+        total: questions.length,
+        at: Date.now(),
+      });
+      const scores = chapterScores(options.attachmentKey);
+      const after = chapters.slice(chapters.indexOf(chapter) + 1);
+      next =
+        after.find((c) => !scores[idOf(c)]) ??
+        chapters.find((c) => !scores[idOf(c)]);
+    }
     pane.replaceChildren(
       h(
         "div",
         { class: "quiz-start" },
+        chapter ? h("p", { class: "progress" }, chapter.title) : null,
         h("h2", {}, `${score} of ${questions.length} right`),
         h(
           "p",
@@ -341,6 +401,11 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
             ? "Every section remembered."
             : "Use “Show in the PDF” on the ones you missed to reread those passages.",
         ),
+        next
+          ? button(`Next chapter: ${next.title}`, () => quizChapter(next!), {
+              class: "primary",
+            })
+          : null,
         button(
           "Take the quiz again",
           () => {
@@ -348,12 +413,10 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
             score = 0;
             ask(0);
           },
-          { class: "primary" },
+          next ? {} : { class: "primary" },
         ),
         button("New questions", () => void run()),
-        book
-          ? button("Quiz another chapter", () => void chooseChapter())
-          : null,
+        book ? button("All chapters", () => void chooseChapter()) : null,
       ),
     );
   };

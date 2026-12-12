@@ -86,6 +86,28 @@ export function setLastPage(attachmentKey: string, pageIndex: number): void {
   write(`page.${attachmentKey}`, String(pageIndex));
 }
 
+/** Quiz scores for each chapter of a book, keyed "start-end" (page indexes). */
+export type ChapterScore = { right: number; total: number; at: number };
+export function chapterScores(
+  attachmentKey: string,
+): Record<string, ChapterScore> {
+  try {
+    const parsed = JSON.parse(get(`chapters.${attachmentKey}`) || "{}");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+export function setChapterScore(
+  attachmentKey: string,
+  chapter: string,
+  score: ChapterScore,
+): void {
+  const all = chapterScores(attachmentKey);
+  all[chapter] = score;
+  write(`chapters.${attachmentKey}`, JSON.stringify(all));
+}
+
 /** Papers opened on this iPad, newest first (keys of parent items). */
 export function recentPapers(): string[] {
   try {

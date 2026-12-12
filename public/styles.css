@@ -1065,30 +1065,86 @@ button.link {
   height: 12px;
   border-radius: 3px;
 }
-.chapter-head {
-  margin: 18px 0 6px;
-  font-size: 15px;
-  color: var(--muted);
+.chapter-progress {
+  margin: 14px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.chapter-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line, #ddd);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+.chapter-bar i {
+  display: block;
+  height: 100%;
+  background: #5fb236;
+  transition: width 0.3s;
 }
 .chapter-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 50vh;
-  overflow-y: auto;
+  margin-top: 14px;
 }
 .chapter-list .chapter {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  align-items: center;
+  gap: 12px;
   text-align: left;
   color: var(--ink);
+  min-height: 52px;
 }
-.chapter-list .chapter small {
+.chapter-n {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--accent-soft);
+}
+.chapter.done .chapter-n {
+  background: #5fb236;
+  color: #fff;
+}
+.chapter-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chapter-text small {
   color: var(--muted);
+}
+.chapter-score {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 10px;
+}
+.chapter-score.none {
+  color: var(--muted);
+  font-weight: 400;
+}
+.chapter-score.good {
+  background: #5fb23626;
+  color: #3d7a20;
+}
+.chapter-score.low {
+  background: #f1983726;
+  color: #a35d0f;
 }
 .chapter-list .chapter.reading {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+.back-chapters {
+  margin-bottom: 8px;
 }

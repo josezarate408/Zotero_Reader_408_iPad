@@ -137,6 +137,7 @@ export async function openReader(
       renderQuiz(quizPane, {
         view,
         title,
+        attachmentKey: paper.attachment.key,
         words: () =>
           annotations.filter(
             (a) => a.color.toLowerCase() === WORD_COLOR && isTerm(a.text),
