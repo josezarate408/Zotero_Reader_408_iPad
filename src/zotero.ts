@@ -293,3 +293,56 @@ export async function deleteItem(key: string, version: number): Promise<void> {
     headers: { "If-Unmodified-Since-Version": String(version) },
   });
 }
+
+/**
+ * Where you stopped reading, as Zotero syncs it between your devices: the
+ * setting lastPageIndex_u_<attachment key> (a page index). Undefined when
+ * the paper was never opened in Zotero's reader.
+ */
+export async function syncedPage(
+  attachmentKey: string,
+): Promise<{ page: number; version: number } | undefined> {
+  try {
+    const response = await request(
+      `${user()}/settings/lastPageIndex_u_${attachmentKey}`,
+    );
+    const body = (await response.json()) as {
+      value?: unknown;
+      version?: number;
+    };
+    const page = Number(body.value);
+    if (!Number.isFinite(page) || page < 0) return undefined;
+    return { page: Math.floor(page), version: Number(body.version) || 0 };
+  } catch (error) {
+    if (error instanceof ZoteroError && error.status === 404) return undefined;
+    throw error;
+  }
+}
+
+/** Saves where you stopped reading, so the Mac opens there too. */
+export async function saveSyncedPage(
+  attachmentKey: string,
+  page: number,
+): Promise<number | undefined> {
+  if (!account().canWrite) return undefined;
+  const path = `${user()}/settings/lastPageIndex_u_${attachmentKey}`;
+  const put = async () => {
+    const current = await syncedPage(attachmentKey);
+    if (current?.page === page) return current.version;
+    const response = await request(path, {
+      method: "PUT",
+      body: { value: page },
+      headers: {
+        "If-Unmodified-Since-Version": String(current?.version ?? 0),
+      },
+    });
+    return Number(response.headers.get("Last-Modified-Version")) || undefined;
+  };
+  try {
+    return await put();
+  } catch (error) {
+    // Changed on another device in between: read it again and retry once.
+    if (error instanceof ZoteroError && error.status === 412) return put();
+    throw error;
+  }
+}

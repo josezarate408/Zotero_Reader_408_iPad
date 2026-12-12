@@ -10,6 +10,7 @@ import { segmentPages, type PageText, type TextRun } from "./shared/segmenter";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "./pdf.worker.min.mjs";
 import { recolor, type PageColor } from "./shared/pageColor";
+import type { Hit } from "./shared/search";
 
 type PageViewport = ReturnType<PDFPageProxy["getViewport"]>;
 
@@ -85,6 +86,26 @@ export class PDFView {
   /** Battery saver: pages drawn at a lower resolution. */
   lowPower = false;
   private pageColor: PageColor = "original";
+  private hits: Hit[] = [];
+  private hitCurrent = -1;
+  /** Search matches shown on the pages, one of them the current one. */
+  setHits(hits: Hit[], current = -1): void {
+    const pages = new Set([...this.hits, ...hits].map((h) => h.pageIndex));
+    this.hits = hits;
+    this.hitCurrent = current;
+    for (const i of pages) {
+      const p = this.pages[i];
+      if (p?.drawn) this.drawMarks(p);
+    }
+  }
+  /** Scrolls a search match to the upper third of the screen. */
+  scrollToHit(hit: Hit): void {
+    const p = this.pages[hit.pageIndex];
+    if (!p || !hit.rects.length) return;
+    const b = this.box(hit.pageIndex, hit.rects[0]);
+    this.scroller.scrollTop =
+      p.el.offsetTop + b.top - this.scroller.clientHeight / 3;
+  }
   /** Sepia or dark pages: every page is drawn again in the new colors. */
   setPageColor(color: PageColor): void {
     this.scroller.dataset.pageColor = color;
@@ -398,6 +419,19 @@ export class PDFView {
         if (mark.type === "note") break;
       }
     }
+    this.hits.forEach((hit, n) => {
+      if (hit.pageIndex !== p.index) return;
+      for (const rect of hit.rects) {
+        const b = this.box(p.index, rect);
+        const el = document.createElement("div");
+        el.className = `pdf-hit${n === this.hitCurrent ? " current" : ""}`;
+        el.style.left = `${b.left - 1}px`;
+        el.style.top = `${b.top}px`;
+        el.style.width = `${b.width + 2}px`;
+        el.style.height = `${b.height}px`;
+        p.marks.append(el);
+      }
+    });
   }
 
   /** The highlight under a tap, if any. */

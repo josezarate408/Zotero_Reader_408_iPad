@@ -14,6 +14,8 @@ import {
   setStorageBlocked,
   storageBlocked,
   setLastPage,
+  pageVersion,
+  setPageVersion,
   batterySaver,
   pageColor,
   setPageColor,
@@ -27,6 +29,8 @@ import {
   pdfFile,
   shortCitation,
   updateItem,
+  saveSyncedPage,
+  syncedPage,
   ZoteroError,
   type Item,
 } from "../zotero";
@@ -36,6 +40,7 @@ import { renderNotes } from "./notes";
 import { renderQuiz } from "./quiz";
 import { createRail, type Rail } from "./rail";
 import { PAGE_COLORS } from "../shared/pageColor";
+import { findInPage, type Hit } from "../shared/search";
 
 /** The colors you use, as on the Mac. */
 export const COLORS = [
@@ -102,6 +107,125 @@ export async function openReader(
   addRecentPaper(paper.parent?.key ?? paper.attachment.key);
 
   const where = h("span", { class: "where" }, citation);
+  let closeSearch = () => {};
+  // Search inside the PDF: a bar floating over the top of the pages.
+  const searchButton = button("", () => openSearch(), {
+    class: "icon-button search-button",
+    "aria-label": "Search in this PDF",
+    title: "Search",
+  });
+  searchButton.innerHTML =
+    '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+  // ⌘F on an iPad keyboard opens the search too.
+  const onKey = (e: KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      openSearch();
+    }
+  };
+  document.addEventListener("keydown", onKey);
+  // Letter widths from a real font place matches inside long lines.
+  const measurer = document.createElement("canvas").getContext("2d");
+  if (measurer) measurer.font = "20px Georgia, 'Times New Roman', serif";
+  const measureText = (t: string) =>
+    measurer ? measurer.measureText(t).width : t.length;
+  let searchBar: HTMLElement | undefined;
+  const openSearch = () => {
+    show("read");
+    if (searchBar) {
+      searchBar.querySelector("input")?.focus();
+      return;
+    }
+    const input = h("input", {
+      type: "search",
+      placeholder: "Find in this PDF",
+      "aria-label": "Find in this PDF",
+      enterkeyhint: "search",
+      autocapitalize: "off",
+      autocorrect: "off",
+    }) as HTMLInputElement;
+    const count = h("span", { class: "search-count", "aria-live": "polite" });
+    let hits: Hit[] = [];
+    let current = -1;
+    let run = 0;
+    const go = (n: number) => {
+      if (!hits.length) return;
+      current = (n + hits.length) % hits.length;
+      view.setHits(hits, current);
+      view.scrollToHit(hits[current]);
+      count.textContent = `${current + 1} of ${hits.length}${hits.length >= 500 ? "+" : ""}`;
+    };
+    const search = async () => {
+      const mine = ++run;
+      const query = input.value;
+      hits = [];
+      current = -1;
+      view.setHits([]);
+      if (query.trim().length < 2) {
+        count.textContent = "";
+        return;
+      }
+      // Pages from where you are onward first, then from the start.
+      const here = view.currentPage();
+      for (let k = 0; k < view.numPages && hits.length < 500; k++) {
+        const i = (here + k) % view.numPages;
+        const page = await view.pageText(i);
+        if (mine !== run) return;
+        hits.push(...findInPage(i, page.runs, query, 200, measureText));
+        if (k % 15 === 14) {
+          count.textContent = `Searching… ${k + 1} of ${view.numPages} pages`;
+          await new Promise((r) => setTimeout(r, 0));
+          if (mine !== run) return;
+        }
+      }
+      hits.sort((a, b) => a.pageIndex - b.pageIndex);
+      if (!hits.length) {
+        count.textContent = "No matches";
+        return;
+      }
+      // Start at the first match on or after the page you're reading.
+      const next = hits.findIndex((h) => h.pageIndex >= here);
+      go(next < 0 ? 0 : next);
+    };
+    let typing: number | undefined;
+    input.addEventListener("input", () => {
+      window.clearTimeout(typing);
+      typing = window.setTimeout(() => void search(), 450);
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      window.clearTimeout(typing);
+      if (hits.length && current >= 0) go(current + (e.shiftKey ? -1 : 1));
+      else void search();
+    });
+    const close = () => {
+      run++;
+      view.setHits([]);
+      searchBar?.remove();
+      searchBar = undefined;
+    };
+    searchBar = h(
+      "div",
+      { class: "search-bar", role: "search" },
+      input,
+      count,
+      button("‹", () => go(current - 1), {
+        class: "icon-button",
+        "aria-label": "Previous match",
+      }),
+      button("›", () => go(current + 1), {
+        class: "icon-button",
+        "aria-label": "Next match",
+      }),
+      button("Done", close, { class: "link" }),
+    );
+    readPane.append(searchBar);
+    input.focus();
+  };
+  closeSearch = () =>
+    searchBar?.querySelector<HTMLButtonElement>(".link")?.click();
+
   // Page color: original, sepia or dark, picked from a small menu.
   const colorButton = button("", () => togglePageColors(), {
     class: "page-color-button",
@@ -176,6 +300,7 @@ export async function openReader(
       h("b", { class: "paper-title" }, title),
       where,
     ),
+    searchButton,
     colorButton,
     tabs,
   );
@@ -268,7 +393,64 @@ export async function openReader(
   let annotations: Mark[] = [];
   const versions = new Map<string, number>();
 
+  // ---- Reading position shared with Zotero on the Mac ----
+  let syncTimer: number | undefined;
+  let pageToSync: number | undefined;
+  let opened = false;
+  const flushPageSync = () => {
+    window.clearTimeout(syncTimer);
+    if (pageToSync === undefined || !opened) return;
+    const page = pageToSync;
+    pageToSync = undefined;
+    void saveSyncedPage(attachmentKey, page)
+      .then((version) => {
+        if (version) setPageVersion(attachmentKey, version);
+      })
+      .catch(() => {
+        /* Offline or read-only key: the iPad still remembers the page. */
+      });
+  };
+  const queuePageSync = (page: number) => {
+    pageToSync = page;
+    window.clearTimeout(syncTimer);
+    syncTimer = window.setTimeout(flushPageSync, 4000);
+  };
+  const onHide = () => {
+    if (document.hidden) flushPageSync();
+  };
+  document.addEventListener("visibilitychange", onHide);
+  /**
+   * Opens on the page Zotero last synced when it changed since this iPad
+   * last saw it (you read on in Zotero on the Mac), else where you stopped
+   * here.
+   */
+  const openWhereLeftOff = async () => {
+    const synced = await Promise.race([
+      fromMac,
+      new Promise<undefined>((r) => setTimeout(() => r(undefined), 4000)),
+    ]);
+    const known = pageVersion(attachmentKey);
+    if (
+      synced &&
+      synced.page < view.numPages &&
+      (known === undefined || synced.version > known)
+    ) {
+      setPageVersion(attachmentKey, synced.version);
+      if (synced.page !== view.currentPage()) {
+        view.scrollToPage(synced.page);
+        toast(
+          `Opened on p. ${view.pageLabel(synced.page)}, where you stopped in Zotero on your Mac.`,
+        );
+      }
+    }
+    opened = true;
+  };
+
   const cleanup = () => {
+    flushPageSync();
+    closeSearch();
+    document.removeEventListener("keydown", onKey);
+    document.removeEventListener("visibilitychange", onHide);
     document.removeEventListener("selectionchange", onSelection);
     scroller.removeEventListener("touchend", onLift);
     closeRing();
@@ -286,6 +468,9 @@ export async function openReader(
     return;
   }
   const attachmentKey = paper.attachment.key;
+  // Where you stopped on the Mac (Zotero syncs it), asked for while the
+  // PDF loads.
+  const fromMac = syncedPage(attachmentKey).catch(() => undefined);
   const zoteroName = String(paper.attachment.data.filename ?? "");
   let file: ArrayBuffer;
   let fromFiles = false;
@@ -332,6 +517,7 @@ export async function openReader(
     annotations = kids.map(toMark).filter((m): m is Mark => !!m);
     view.setMarks(annotations);
     view.scrollToPage(lastPage(paper.attachment.key));
+    void openWhereLeftOff();
     if (railOn()) {
       rail = createRail(readPane, view);
       rail.setMarks(annotations);
@@ -344,6 +530,7 @@ export async function openReader(
   const updateWhere = (page: number) => {
     where.textContent = `${citation ? `${citation} · ` : ""}p. ${view.pageLabel(page)} / ${view.numPages}`;
     setLastPage(paper.attachment.key, page);
+    queuePageSync(page);
   };
   view.onPageChange = updateWhere;
   updateWhere(view.currentPage());

@@ -130,6 +130,15 @@ export function setFoundChapters(
   );
 }
 
+/** The version of Zotero's synced reading position last seen for a PDF. */
+export function pageVersion(attachmentKey: string): number | undefined {
+  const v = get(`pageVer.${attachmentKey}`);
+  return v ? Number(v) : undefined;
+}
+export function setPageVersion(attachmentKey: string, version: number): void {
+  write(`pageVer.${attachmentKey}`, String(version));
+}
+
 /** Papers opened on this iPad, newest first (keys of parent items). */
 export function recentPapers(): string[] {
   try {
