@@ -25,10 +25,17 @@ import {
   type QuizQuestion,
 } from "../shared/quizModel";
 import { segmentPages } from "../shared/segmenter";
-import { chapterScores, setChapterScore } from "../store";
+import {
+  chapterScores,
+  foundChapters,
+  setChapterScore,
+  setFoundChapters,
+} from "../store";
 import {
   chapterAt,
+  chapterStarts,
   chaptersFrom,
+  hasChapters,
   isBook,
   type Chapter,
 } from "../shared/chapters";
@@ -56,6 +63,38 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
     c.start === c.end
       ? `p. ${view.pageLabel(c.start)}`
       : `pp. ${view.pageLabel(c.start)}–${view.pageLabel(c.end)}`;
+  /**
+   * From the book's table of contents when it has one; otherwise every page
+   * is read once for chapter openings ("Chapter 3", a large title at the
+   * top of a page), and what is found is kept for next time.
+   */
+  const findChapters = async (): Promise<Chapter[]> => {
+    const fromOutline = chaptersFrom(await view.headings(), view.numPages);
+    if (hasChapters(fromOutline)) return fromOutline;
+    const kept = foundChapters(options.attachmentKey);
+    if (kept?.length) return kept;
+    const status = h(
+      "p",
+      { class: "loading", role: "status" },
+      "Finding the chapters…",
+    );
+    pane.replaceChildren(status);
+    const texts = [];
+    for (let i = 0; i < view.numPages; i++) {
+      texts.push(await view.pageText(i));
+      if (i % 10 === 9) {
+        status.textContent = `Finding the chapters… page ${i + 1} of ${view.numPages}`;
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    const found = chaptersFrom(chapterStarts(texts), view.numPages);
+    if (hasChapters(found)) {
+      setFoundChapters(options.attachmentKey, found);
+      return found;
+    }
+    return fromOutline;
+  };
+
   const quizChapter = (c: Chapter) => {
     chapter = c;
     void run();
@@ -71,7 +110,7 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
       pane.replaceChildren(
         h("p", { class: "loading", role: "status" }, "Finding the chapters…"),
       );
-      chapters = chaptersFrom(await view.headings(), view.numPages);
+      chapters = await findChapters();
     }
     const scores = chapterScores(options.attachmentKey);
     const reading = chapterAt(chapters, view.lastPage);

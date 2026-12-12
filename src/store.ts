@@ -108,6 +108,28 @@ export function setChapterScore(
   write(`chapters.${attachmentKey}`, JSON.stringify(all));
 }
 
+/** Chapters found by reading a book without a table of contents. */
+const CHAPTERS_VERSION = 1;
+export function foundChapters(
+  attachmentKey: string,
+): { title: string; start: number; end: number }[] | undefined {
+  try {
+    const saved = JSON.parse(get(`found.${attachmentKey}`) || "null");
+    return saved?.v === CHAPTERS_VERSION ? saved.chapters : undefined;
+  } catch {
+    return undefined;
+  }
+}
+export function setFoundChapters(
+  attachmentKey: string,
+  chapters: { title: string; start: number; end: number }[],
+): void {
+  write(
+    `found.${attachmentKey}`,
+    JSON.stringify({ v: CHAPTERS_VERSION, chapters }),
+  );
+}
+
 /** Papers opened on this iPad, newest first (keys of parent items). */
 export function recentPapers(): string[] {
   try {

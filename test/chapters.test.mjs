@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   chapterAt,
   chaptersFrom,
+  chapterStarts,
   isBook,
   pagesInParts,
 } from "../src/shared/chapters.ts";
@@ -71,4 +72,72 @@ test("one-page 'chapters' found in the text become parts named by their first he
   const ch = chaptersFrom(heads, 120);
   assert.equal(ch.length, 6);
   assert.equal(ch[1].title, "Pages 21–40 · Section 11");
+});
+
+/** A made-up book page: lines of [text, size, y from the top]. */
+const page = (pageIndex, lines) => ({
+  pageIndex,
+  width: 612,
+  height: 792,
+  runs: lines.map(([str, h, top]) => ({
+    str,
+    x: 72,
+    y: 792 - top,
+    w: str.length * h * 0.5,
+    h,
+  })),
+});
+const bodyPage = (i, head) =>
+  page(i, [
+    [head, 8, 40],
+    ...Array.from({ length: 40 }, (_, k) => [
+      "the client noticed how thoughts shaped the day",
+      10,
+      80 + k * 14,
+    ]),
+  ]);
+
+test("chapter openings are found on every page of a book without contents", () => {
+  const pages = [];
+  for (let n = 1; n <= 6; n++) {
+    pages.push(
+      page(pages.length, [
+        ["Chapter " + n, 16, 150],
+        ["Title number " + n, 24, 185],
+        ["body text here", 10, 240],
+      ]),
+    );
+    for (let k = 0; k < 12; k++)
+      pages.push(bodyPage(pages.length, "Title number " + n));
+  }
+  const ch = chaptersFrom(chapterStarts(pages), pages.length);
+  assert.equal(ch.length, 6);
+  assert.equal(ch[0].title, "Chapter 1: Title number 1");
+  assert.deepEqual([ch[2].start, ch[2].end], [26, 38]);
+});
+
+test("without 'Chapter N' labels, the largest titles open chapters, not running heads", () => {
+  const pages = [];
+  for (let n = 1; n <= 5; n++) {
+    pages.push(
+      page(pages.length, [
+        ["Big title " + n, 24, 185],
+        ["body text here", 10, 240],
+      ]),
+    );
+    for (let k = 0; k < 12; k++)
+      pages.push(
+        k % 4 === 1
+          ? page(pages.length, [
+              ["Section heading " + n + "." + k, 13, 80],
+              ["body", 10, 110],
+            ])
+          : bodyPage(pages.length, "Running head"),
+      );
+  }
+  const ch = chaptersFrom(chapterStarts(pages), pages.length);
+  assert.deepEqual(
+    ch.map((c) => c.title),
+    [1, 2, 3, 4, 5].map((n) => "Big title " + n),
+  );
 });
