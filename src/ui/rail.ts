@@ -3,8 +3,8 @@
  * Long ticks are sections, short ones subsections; coloured marks are your
  * highlights; the shaded band is what is on screen.
  *
- * - Drag it (finger or Pencil) to move through the paper; a bubble names
- *   the section you are passing.
+ * - Drag it (finger or Pencil) to move through the paper; the section
+ *   titles fan out beside your finger, as on the desktop, with the page.
  * - Tap a mark to list its highlights, then tap one to go to it.
  * - Hold the Pencil above it (iPads with Pencil hover), point at it with
  *   a trackpad, or press and hold it with a finger to see section titles.
@@ -40,13 +40,13 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
     "aria-orientation": "vertical",
     "aria-label": "Whole paper: sections and highlights",
   });
-  const ticks = h("div", { class: "rail-ticks" });
   const band = h("div", { class: "rail-band" });
+  const ticks = h("div", { class: "rail-ticks" });
   const chips = h("div", { class: "rail-chips" });
-  strip.append(ticks, band, chips);
+  strip.append(band, ticks, chips);
   const labels = h("div", { class: "rail-labels", hidden: true });
-  const bubble = h("div", { class: "rail-bubble", hidden: true });
-  host.append(strip, labels, bubble);
+  const counter = h("div", { class: "rail-counter", "aria-live": "polite" });
+  host.append(strip, labels, counter);
 
   let headings: Placed[] = [];
   let marks: Mark[] = [];
@@ -69,8 +69,9 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
     for (const hd of headings) {
       const t = h("div", { class: "rail-tick" });
       t.dataset.id = hd.id;
+      t.dataset.depth = String(Math.min(hd.depth, 3));
       t.style.top = `${toRail(hd.docY)}px`;
-      t.style.width = `${tickLength(hd.depth) + 2}px`;
+      t.style.width = `${tickLength(hd.depth)}px`;
       ticks.append(t);
     }
   }
@@ -83,15 +84,14 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
     }));
     groups = clusterChips(items);
     groups.forEach((g, index) => {
-      const colors = [...new Set(g.items.map((c) => c.mark.color))];
+      const count = g.items.length;
       const chip = h(
         "div",
-        { role: "button" },
-        g.items.length > 1 ? String(g.items.length) : "",
+        { role: "button", class: "rail-chip" },
+        count > 1 ? h("span", {}, count > 99 ? "99+" : String(count)) : null,
       );
-      chip.className = `rail-chip${g.items.length > 1 ? " many" : ""}`;
-      chip.style.top = `${Math.max(0, Math.min(railHeight() - railConfig.chipSize, g.y - railConfig.chipSize / 2))}px`;
-      chip.style.setProperty("--chip", colors[0] || "#ffd400");
+      chip.style.top = `${Math.max(0, Math.min(railHeight() - railConfig.chipSize, g.y))}px`;
+      chip.style.background = g.items[0].mark.color || "#ffd400";
       chip.setAttribute(
         "aria-label",
         `${g.items.length} highlight${g.items.length > 1 ? "s" : ""}`,
@@ -116,6 +116,19 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
     );
     for (const t of ticks.children as HTMLCollectionOf<HTMLElement>)
       t.classList.toggle("current", t.dataset.id === cur?.id);
+    showCounter();
+  }
+  // "page / pages" at the bottom while moving, as on the desktop.
+  let counterTimer: number | undefined;
+  function showCounter(stay = false) {
+    counter.textContent = `${view.pageLabel(view.currentPage())} / ${view.numPages}`;
+    counter.classList.add("on");
+    window.clearTimeout(counterTimer);
+    if (!stay)
+      counterTimer = window.setTimeout(
+        () => counter.classList.remove("on"),
+        1200,
+      );
   }
   function redraw() {
     // Headings move with the layout; work their places out again.
@@ -207,27 +220,49 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
     if (!headings.length) return;
     labelsSticky = labelsSticky || sticky;
     const stack = railLabelStack(
-      headings.map((x) => ({ id: x.id, y: toRail(x.docY), height: 30 })),
+      headings.map((x) => ({
+        id: x.id,
+        y: toRail(x.docY),
+        height: x.depth ? 26 : 32,
+      })),
       railPointY,
       railHeight(),
-      { height: 30, gap: 4, max: 12 },
+      { gap: 3, max: 14 },
     );
-    labels.textContent = "";
+    const existing = new Map(
+      [...labels.children].map((e) => [(e as HTMLElement).dataset.id!, e]),
+    );
+    let active: string | undefined;
     for (const s of stack) {
       const hd = headings.find((x) => x.id === s.id)!;
-      const b = button(
-        hd.title,
-        () => {
-          hideLabels(true);
-          goToHeading(hd);
-        },
-        { class: `rail-label${s.emphasis ? " near" : ""}` },
-      );
+      let b = existing.get(s.id) as HTMLButtonElement | undefined;
+      if (!b) {
+        b = button(
+          hd.title,
+          () => {
+            hideLabels(true);
+            goToHeading(hd);
+          },
+          { class: "rail-label" },
+        );
+        b.dataset.id = hd.id;
+        b.dataset.depth = String(Math.min(hd.depth, 3));
+        labels.append(b);
+      }
+      existing.delete(s.id);
       b.style.top = `${strip.offsetTop + s.y}px`;
-      b.style.opacity = String(1 - s.fade * 0.45);
-      if (hd.depth) b.style.marginRight = `${hd.depth * 10}px`;
-      labels.append(b);
+      b.style.height = `${s.height}px`;
+      // Titles farther from the finger fade, as in a fisheye list.
+      b.style.opacity = s.emphasis
+        ? "1"
+        : String(Math.round((0.92 - s.fade * 0.5) * 100) / 100);
+      b.toggleAttribute("data-far", s.fade > 0.85);
+      b.toggleAttribute("data-emphasis", s.emphasis);
+      if (s.emphasis) active = s.id;
     }
+    for (const stale of existing.values()) stale.remove();
+    for (const t of ticks.children as HTMLCollectionOf<HTMLElement>)
+      t.classList.toggle("active", t.dataset.id === active);
     labels.hidden = false;
   }
   function hideLabels(force = false) {
@@ -235,6 +270,8 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
     labelsSticky = false;
     labels.hidden = true;
     labels.textContent = "";
+    for (const t of ticks.children as HTMLCollectionOf<HTMLElement>)
+      t.classList.remove("active");
   }
   function goToHeading(hd: Placed) {
     scroller.scrollTop = Math.max(0, hd.docY - 12);
@@ -264,29 +301,8 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
       scroller.scrollHeight,
       scroller.clientHeight,
     );
-    const docY = (y / railHeight()) * scroller.scrollHeight;
-    const hd = currentHeading(
-      headings.map((x) => ({ ...x, y: x.docY })),
-      docY,
-    );
-    const page = view.currentPage();
-    const inSection = hd
-      ? marks.filter((m) => {
-          const my = markY(m);
-          const next = headings.find((x) => x.docY > hd.docY);
-          return my >= hd.docY - 1 && (!next || my < next.docY);
-        }).length
-      : 0;
-    bubble.replaceChildren(
-      h("b", {}, hd?.title ?? `Page ${view.pageLabel(page)}`),
-      h(
-        "small",
-        {},
-        `p. ${view.pageLabel(page)}${hd ? ` · ${inSection} highlight${inSection === 1 ? "" : "s"}` : ""}`,
-      ),
-    );
-    bubble.hidden = false;
-    bubble.style.top = `${strip.offsetTop + y - bubble.offsetHeight / 2}px`;
+    showLabels(y);
+    showCounter(true);
   }
   strip.addEventListener("pointerdown", (e) => {
     if (e.button > 0) return;
@@ -329,7 +345,6 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
     drag.moved = true;
     window.clearTimeout(drag.hold);
     strip.classList.add("dragging");
-    hideLabels(true);
     scrubTo(localY(e));
   });
   const end = (e: PointerEvent) => {
@@ -338,14 +353,21 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
     drag = undefined;
     window.clearTimeout(d.hold);
     strip.classList.remove("dragging");
-    bubble.hidden = true;
-    if (e.type === "pointercancel" || d.held) return;
-    if (!d.moved) {
-      if (d.group !== undefined) openPopover(d.group);
-      else {
-        scrubTo(localY(e));
-        bubble.hidden = true;
-      }
+    showCounter();
+    if (d.held) return;
+    if (d.moved || e.type === "pointercancel") {
+      // Let the titles linger a moment, then tidy up.
+      window.setTimeout(() => {
+        if (!drag) hideLabels();
+      }, 500);
+      return;
+    }
+    if (d.group !== undefined) openPopover(d.group);
+    else {
+      scrubTo(localY(e));
+      window.setTimeout(() => {
+        if (!drag) hideLabels();
+      }, 500);
     }
   };
   strip.addEventListener("pointerup", end);
@@ -397,7 +419,15 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
   const loadHeadings = () =>
     void view.headings().then((list) => {
       if (gone) return;
-      headings = list.map((x, i) => ({
+      // Too many ticks turn into a barcode: keep the top levels of a book.
+      let kept = list;
+      for (const depth of [2, 1, 0])
+        if (kept.length > 70) kept = kept.filter((x) => x.depth <= depth);
+      if (kept.length > 70) {
+        const step = kept.length / 70;
+        kept = Array.from({ length: 70 }, (_, i) => kept[Math.floor(i * step)]);
+      }
+      headings = kept.map((x, i) => ({
         ...x,
         id: `h${i}`,
         docY: view.docY(x.pageIndex, x.y),
@@ -429,7 +459,7 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
       view.onLayout = previousLayout;
       strip.remove();
       labels.remove();
-      bubble.remove();
+      counter.remove();
     },
   };
 }

@@ -669,34 +669,42 @@ textarea {
   cursor: default;
 }
 
-/* ---- Strip on the right ---- */
+/* ---- Strip on the right (looks like the desktop plugin's) ---- */
 .read-pane {
   position: relative;
 }
 .read-pane.has-rail .pdf-host {
-  margin-right: 44px;
+  margin-right: 40px;
 }
 .rail {
   position: absolute;
   right: 6px;
   top: 10px;
-  bottom: 10px;
-  width: 32px;
-  border-radius: 9px;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  bottom: 34px;
+  width: 30px;
+  border-radius: 4px;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   z-index: 5;
-  transition:
-    width 0.15s,
-    background 0.15s;
+  font:
+    12px/1.3 -apple-system,
+    system-ui,
+    sans-serif;
+  transition: background 120ms;
+}
+.rail::after {
+  /* The thin line the ticks hang from. */
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 3px;
+  width: 1px;
+  background: #8885;
 }
 .rail.dragging {
-  width: 38px;
-  background: var(--accent-soft);
-  border-color: #c9bdf0;
+  background: #8881;
 }
 .rail-ticks,
 .rail-chips {
@@ -705,51 +713,71 @@ textarea {
 }
 .rail-tick {
   position: absolute;
-  left: 4px;
-  height: 2px;
-  border-radius: 1px;
-  background: #9aa3b8;
+  right: 4px;
+  height: 3px;
   margin-top: -1px;
+  border-radius: 1px;
+  background: #6f6f73;
+  opacity: 0.8;
 }
-.rail-tick.current {
-  background: #3b7ddd;
+.rail-tick[data-depth="0"] {
+  opacity: 1;
+}
+.rail-tick[data-depth="2"],
+.rail-tick[data-depth="3"] {
+  height: 2px;
+  opacity: 0.6;
+}
+.rail-tick.current,
+.rail-tick.active {
+  background: #3689ed;
+  opacity: 1;
   height: 3px;
 }
 .rail-band {
   position: absolute;
-  left: 0;
-  right: 0;
-  border-radius: 7px;
-  background: rgba(59, 125, 221, 0.15);
-  border: 1.5px solid rgba(59, 125, 221, 0.55);
+  left: 1px;
+  right: 1px;
+  border-radius: 3px;
+  background: #3689ed1f;
+  border: 1px solid #3689ed66;
   pointer-events: none;
 }
 .rail-chip {
   position: absolute;
-  right: 3px;
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  background: var(--chip);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
+  left: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid #2228;
+  box-shadow: 0 0 0 1px #fffa;
 }
-.rail-chip.many {
-  width: 16px;
-  height: 16px;
-  right: 2px;
-  font: 700 9px/16px system-ui;
+.rail-chip span {
+  /* The count, a small dark pill to the left of the mark. */
+  position: absolute;
+  left: -2px;
+  top: -1px;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 2px;
+  border-radius: 6px;
+  background: #222;
+  color: #fff;
+  font:
+    600 9px/12px system-ui,
+    sans-serif;
   text-align: center;
-  color: #222;
+  transform: translateX(-100%);
 }
 .rail-chip::after {
   /* A bigger target for a fingertip than the mark itself. */
   content: "";
   position: absolute;
-  inset: -6px -4px;
+  inset: -7px -5px;
 }
 .rail-labels {
   position: absolute;
-  right: 48px;
+  right: 42px;
   top: 0;
   bottom: 0;
   width: 0;
@@ -761,48 +789,68 @@ textarea {
 .rail-label {
   position: absolute;
   right: 0;
-  max-width: 300px;
-  min-height: 30px;
-  padding: 4px 10px;
+  min-height: 0;
+  max-width: min(360px, 60vw);
+  width: max-content;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 3px;
+  background: #2b2d31;
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  color: var(--ink);
-  font-size: 13px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 1px 4px #0004;
+  transition:
+    top 80ms ease-out,
+    opacity 80ms;
 }
-.rail-label.near {
-  background: #3b7ddd;
-  border-color: #3b7ddd;
-  color: #fff;
+.rail-label[data-depth="0"] {
+  font-size: 17px;
+  padding: 0 12px;
 }
-.rail-bubble {
+.rail-label[data-depth="2"],
+.rail-label[data-depth="3"] {
+  font-size: 12.5px;
+}
+.rail-label[data-far] {
+  filter: blur(0.6px);
+}
+.rail-label[data-emphasis] {
+  background: #000;
+  z-index: 2;
+  box-shadow: 0 2px 8px #0006;
+}
+.rail-label:active {
+  background: #3689ed;
+  opacity: 1 !important;
+}
+.rail-counter {
   position: absolute;
-  right: 52px;
-  z-index: 7;
-  max-width: 320px;
-  padding: 8px 12px;
+  right: 6px;
+  bottom: 8px;
+  padding: 2px 8px;
   border-radius: 10px;
-  background: #1f2430;
+  background: #26282ddd;
   color: #fff;
-  font-size: 13px;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
-  pointer-events: none;
-}
-.rail-bubble[hidden] {
-  display: none;
-}
-.rail-bubble b {
-  display: block;
+  font-size: 12px;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  opacity: 0;
+  transition: opacity 200ms;
+  pointer-events: none;
+  z-index: 6;
 }
-.rail-bubble small {
-  color: #b9c1d4;
+.rail-counter.on {
+  opacity: 0.9;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail *,
+  .rail-label,
+  .rail-counter {
+    transition: none !important;
+  }
 }
 .rail-pop {
   position: absolute;

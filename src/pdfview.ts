@@ -671,8 +671,31 @@ export class PDFView {
       texts.push(await this.pageText(i));
       await new Promise((r) => setTimeout(r, 0));
     }
-    return segmentPages(texts)
-      .filter((b) => b.heading && !b.kind)
+    const found = segmentPages(texts).filter(
+      (b) =>
+        b.heading &&
+        !b.kind &&
+        /[A-Za-z]{3}/.test(b.text) &&
+        b.text.length <= 120,
+    );
+    // Running heads (a book's or chapter's title printed on every page)
+    // look like headings; anything repeated on several pages is one. Page
+    // numbers printed with them (whole numbers above 9 at either end) are
+    // ignored; section numbers like "2" or "3.1" are kept.
+    const norm = (t: string) =>
+      t
+        .toLowerCase()
+        .replace(/^\s*\d{2,}\b|\b\d{2,}\s*$/g, "")
+        .replace(/[^a-z0-9.]+/g, " ")
+        .trim();
+    const seen = new Map<string, Set<number>>();
+    for (const b of found) {
+      const key = norm(b.text);
+      if (!seen.has(key)) seen.set(key, new Set());
+      seen.get(key)!.add(b.pageIndex);
+    }
+    return found
+      .filter((b) => (seen.get(norm(b.text))?.size ?? 0) < 3)
       .map((b) => {
         const number = b.text.match(/^(\d+(?:\.\d+)*)/)?.[1] ?? "";
         return {
