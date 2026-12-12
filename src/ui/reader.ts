@@ -312,32 +312,29 @@ export async function openReader(
       "aria-label": "Highlight colors",
     });
     for (const c of COLORS) {
-      const dot = button("", () => void choose(c.id, selected), {
+      const dot = h("button", {
         class: "dot",
         title: c.label,
         "aria-label": c.label,
       });
+      onPress(dot, () => void choose(c.id, selected));
       dot.style.setProperty("--dot", c.color);
       el.append(dot);
     }
-    el.append(
-      button(
-        "Explain",
-        () => {
-          closeRing();
-          window.getSelection()?.removeAllRanges();
-          showCard({
-            view,
-            target: selected,
-            mode: "explain",
-            title,
-            authors,
-            onSettings: openSettings,
-          });
-        },
-        { class: "explain" },
-      ),
-    );
+    const explain = h("button", { class: "explain" }, "Explain");
+    onPress(explain, () => {
+      closeRing();
+      window.getSelection()?.removeAllRanges();
+      showCard({
+        view,
+        target: selected,
+        mode: "explain",
+        title,
+        authors,
+        onSettings: openSettings,
+      });
+    });
+    el.append(explain);
     // Below the selection (iPadOS shows its own menu above it).
     const below = selected.box.bottom + 14;
     const fits = below + 60 < window.innerHeight;
@@ -568,6 +565,31 @@ function pickPDF(
       ),
       note,
     );
+  });
+}
+
+/**
+ * Runs `act` as soon as a finger or the Pencil touches `el`. With text
+ * selected, iPadOS treats the first tap elsewhere as "clear the selection"
+ * and the button's click never arrives, so the ring reacts on touch-down
+ * (and stops that touch from clearing the selection). A keyboard or a
+ * click that did arrive still works, without running twice.
+ */
+function onPress(el: HTMLElement, act: () => void): void {
+  let pressedAt = 0;
+  el.addEventListener("pointerdown", (event) => {
+    if (event.button > 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    pressedAt = Date.now();
+    act();
+  });
+  el.addEventListener("touchstart", (event) => event.preventDefault(), {
+    passive: false,
+  });
+  el.addEventListener("click", () => {
+    if (Date.now() - pressedAt < 1000) return;
+    act();
   });
 }
 

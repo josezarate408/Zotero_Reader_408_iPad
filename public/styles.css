@@ -963,3 +963,9 @@ button.link {
   font-size: 14px;
   border-bottom: 1px solid #f0dca0;
 }
+.ring {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
