@@ -936,3 +936,22 @@ textarea {
   font-weight: 600;
   cursor: pointer;
 }
+button.link {
+  border: none;
+  background: none;
+  min-height: 0;
+  padding: 2px 0;
+  color: var(--accent);
+  font-size: 12.5px;
+  text-decoration: underline;
+}
+.change-pdf {
+  display: block;
+  align-self: flex-start;
+  text-align: left;
+  margin-top: 2px;
+}
+.saved-pdfs {
+  color: var(--muted);
+  font-size: 14px;
+}

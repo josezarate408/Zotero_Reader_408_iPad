@@ -22,6 +22,7 @@ import {
   updateItem,
   type Item,
 } from "../zotero";
+import { forgetPDF, savePDF, savedPDF } from "../pdfStore";
 import { closeCards, defineWord, showCard } from "./explain";
 import { renderNotes } from "./notes";
 import { renderQuiz } from "./quiz";
@@ -76,6 +77,7 @@ export async function openReader(
   paper: Paper,
   goBack: () => void,
   openSettings: () => void,
+  options: { pick?: boolean } = {},
 ): Promise<void> {
   const info = paper.parent?.data ?? paper.attachment.data;
   const title = info.title || paper.attachment.data.title || "Untitled";
@@ -182,12 +184,30 @@ export async function openReader(
     status.textContent = errorText(error);
     return;
   }
+  const attachmentKey = paper.attachment.key;
+  const zoteroName = String(paper.attachment.data.filename ?? "");
   let file: ArrayBuffer;
-  try {
-    file = await pdfFile(paper.attachment.key);
-  } catch (error) {
-    // Zotero's storage could not be read from Safari: offer the Files app.
-    file = await pickPDF(status, errorText(error));
+  let fromFiles = false;
+  const saved = await savedPDF(attachmentKey);
+  if (saved) {
+    // Picked from Files before and kept on this iPad.
+    file = saved.data;
+    fromFiles = true;
+  } else {
+    try {
+      if (options.pick) throw new Error("Choose this paper's PDF again.");
+      file = await pdfFile(attachmentKey);
+    } catch (error) {
+      // Zotero's storage could not be read from Safari: use the Files app,
+      // once; the PDF is kept on this iPad for next time.
+      const picked = await pickPDF(status, errorText(error), zoteroName);
+      file = picked.data;
+      fromFiles = true;
+      if (!(await savePDF(attachmentKey, picked.name, file.slice(0))))
+        toast(
+          "Opened, but the iPad would not keep a copy; you'll pick it again next time.",
+        );
+    }
   }
   try {
     status.className = "loading";
@@ -215,6 +235,24 @@ export async function openReader(
   };
   view.onPageChange = updateWhere;
   updateWhere(view.currentPage());
+  if (fromFiles)
+    top.querySelector(".title-block")?.append(
+      button(
+        "Wrong PDF? Choose another",
+        async () => {
+          if (
+            !confirm(
+              "Forget the PDF kept for this paper and choose it again from Files?",
+            )
+          )
+            return;
+          await forgetPDF(attachmentKey);
+          cleanup();
+          void openReader(root, paper, goBack, openSettings, { pick: true });
+        },
+        { class: "link change-pdf" },
+      ),
+    );
   show(current);
 
   // ---- The color ring on a selection ----
@@ -458,7 +496,11 @@ export async function openReader(
  * same PDF from the Files app (iCloud Drive, OneDrive, On My iPad…).
  * Highlights made on it still save to this Zotero item.
  */
-function pickPDF(status: HTMLElement, reason: string): Promise<ArrayBuffer> {
+function pickPDF(
+  status: HTMLElement,
+  reason: string,
+  zoteroName: string,
+): Promise<{ name: string; data: ArrayBuffer }> {
   return new Promise((resolve) => {
     const input = h("input", {
       type: "file",
@@ -469,8 +511,18 @@ function pickPDF(status: HTMLElement, reason: string): Promise<ArrayBuffer> {
     input.addEventListener("change", async () => {
       const chosen = input.files?.[0];
       if (!chosen) return;
+      if (
+        zoteroName &&
+        chosen.name.toLowerCase() !== zoteroName.toLowerCase() &&
+        !confirm(
+          `In Zotero this paper's file is “${zoteroName}”, and you chose “${chosen.name}”.\n\nOpen it anyway? Highlights only line up if it is the same version of the paper.`,
+        )
+      ) {
+        input.value = "";
+        return;
+      }
       note.textContent = `Reading ${chosen.name}…`;
-      resolve(await chosen.arrayBuffer());
+      resolve({ name: chosen.name, data: await chosen.arrayBuffer() });
     });
     status.className = "pick-pdf";
     status.replaceChildren(
@@ -484,7 +536,10 @@ function pickPDF(status: HTMLElement, reason: string): Promise<ArrayBuffer> {
       h(
         "small",
         {},
-        "Choose the same paper's PDF (for example from iCloud Drive or OneDrive). Your highlights from Zotero appear on it, and new ones save to Zotero as usual.",
+        zoteroName
+          ? `Look for “${zoteroName}” in Google Drive or another place in Files. `
+          : "",
+        "You only do this once per paper: the app keeps the PDF on this iPad. Your Zotero highlights appear on it, and new ones save to Zotero as usual.",
       ),
       note,
     );

@@ -17,6 +17,7 @@ import {
   zoteroAccount,
 } from "../store";
 import { checkKey } from "../zotero";
+import { forgetAllPDFs, savedSummary } from "../pdfStore";
 
 /** A labelled on/off switch saved straight away. */
 function toggle(
@@ -38,6 +39,28 @@ function toggle(
 
 export function renderSettings(root: HTMLElement, done: () => void): void {
   const account = zoteroAccount();
+
+  // ---- PDFs kept on this iPad ----
+  const savedText = h("span", {}, "PDFs kept on this iPad: …");
+  const forgetAll = button("Remove them", async () => {
+    if (
+      !confirm(
+        "Remove every PDF kept on this iPad? Your highlights stay in Zotero; you'll choose each PDF from Files again next time.",
+      )
+    )
+      return;
+    await forgetAllPDFs();
+    void showSaved();
+  });
+  const savedLine = h("p", { class: "saved-pdfs" }, savedText, " ", forgetAll);
+  const showSaved = async () => {
+    const { count, bytes } = await savedSummary();
+    savedText.textContent = count
+      ? `PDFs kept on this iPad: ${count} (${(bytes / 1048576).toFixed(1)} MB). Each one was picked from Files once.`
+      : "No PDFs kept on this iPad yet. When you pick a paper's PDF from Files, it is kept here so you only pick it once.";
+    forgetAll.hidden = !count;
+  };
+  void showSaved();
 
   // ---- Zotero ----
   const zKey = h("input", {
@@ -217,6 +240,7 @@ export function renderSettings(root: HTMLElement, done: () => void): void {
           pencilSelects(),
           setPencilSelects,
         ),
+        savedLine,
       ),
       h(
         "section",

@@ -25,6 +25,12 @@ Both the strip and Pencil selecting can be turned off in **Settings → Reading*
 
 Mind maps and project maps, writing “Notes by section”, Focus mode, the eraser, trimming highlights and image boxes stay in the desktop plugin.
 
+### PDFs from Google Drive (or anywhere in Files)
+
+Zotero's file storage only lets zotero.org itself download PDFs, so the first time you open a paper the app asks you to pick its PDF in the Files app: Google Drive (install the Google Drive app and turn on **Drive** under Files → Browse → ⋯ → Edit), iCloud Drive, OneDrive or On My iPad. Pick the same file you have in Zotero. The app keeps it on this iPad, so you only pick each paper once. Highlights are saved in Zotero, not in the file, so they appear on your Mac as usual. **Wrong PDF? Choose another** under the title replaces it, and **Settings → Reading** shows how many PDFs are kept and can remove them.
+
+Add the app to your Home Screen: Safari may clear what a website keeps after a few weeks without a visit, but not for Home Screen apps.
+
 ## Set up (once)
 
 1. **Open the app** in Safari on your iPad: `https://josezarate408.github.io/Zotero_Reader_408_iPad/`
