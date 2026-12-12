@@ -6,7 +6,7 @@
  */
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
-import type { PageText, TextRun } from "./shared/segmenter";
+import { segmentPages, type PageText, type TextRun } from "./shared/segmenter";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "./pdf.worker.min.mjs";
 
@@ -46,6 +46,15 @@ type PageView = {
   textDone: boolean;
 };
 
+/** A section of the paper, from the PDF's outline or found in its text. */
+export type Heading = {
+  title: string;
+  depth: number;
+  pageIndex: number;
+  /** PDF y of the heading's top, when known. */
+  y?: number;
+};
+
 const pad = (n: number, width: number) =>
   String(Math.max(0, Math.floor(n))).padStart(width, "0");
 
@@ -61,11 +70,29 @@ export class PDFView {
   private texts = new Map<number, Promise<PageText>>();
   onMarkTap?: (mark: Mark, box: DOMRect) => void;
   onPageChange?: (pageIndex: number) => void;
+  /** After the pages are laid out again (first open, rotation). */
+  onLayout?: () => void;
+  /** After the Pencil finishes drawing a selection. */
+  onPenSelection?: () => void;
+  /** Whether sweeping the Pencil over text selects it. */
+  penSelects = true;
+  private pen?: {
+    id: number;
+    x: number;
+    y: number;
+    moved: boolean;
+    anchor?: Range;
+  };
 
   constructor(container: HTMLElement) {
     this.scroller = container;
     this.scroller.classList.add("pdf-scroller");
-    this.scroller.addEventListener("click", (e) => this.tap(e));
+    this.scroller.addEventListener("click", (e) => {
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed) return;
+      this.tapAt(e.clientX, e.clientY, e.target as Element);
+    });
+    this.listenForPencil();
     let resizeTimer: number | undefined;
     window.addEventListener("resize", () => {
       window.clearTimeout(resizeTimer);
@@ -150,6 +177,7 @@ export class PDFView {
       { root: this.scroller, rootMargin: "600px 0px" },
     );
     for (const p of this.pages) this.observer.observe(p.el);
+    this.onLayout?.();
   }
 
   private async relayout(): Promise<void> {
@@ -244,19 +272,14 @@ export class PDFView {
     }
   }
 
-  /** The highlight under a tap, when no text is being selected. */
-  private tap(event: MouseEvent): void {
-    const selection = window.getSelection();
-    if (selection && !selection.isCollapsed) return;
-    const pageEl = (event.target as Element).closest?.(
-      ".pdf-page",
-    ) as HTMLElement | null;
-    if (!pageEl || (event.target as Element).closest(".pdf-overlay > *"))
-      return;
+  /** The highlight under a tap, if any. */
+  private tapAt(clientX: number, clientY: number, target: Element): void {
+    const pageEl = target.closest?.(".pdf-page") as HTMLElement | null;
+    if (!pageEl || target.closest(".pdf-overlay > *")) return;
     const index = Number(pageEl.dataset.page);
     const r = pageEl.getBoundingClientRect();
-    const x = event.clientX - r.left,
-      y = event.clientY - r.top;
+    const x = clientX - r.left,
+      y = clientY - r.top;
     for (const mark of [...this.marks].reverse()) {
       if (mark.pageIndex !== index) continue;
       const hit = mark.rects.some((rect) => {
@@ -396,6 +419,172 @@ export class PDFView {
     return this.pages[index].overlay;
   }
 
+  /**
+   * Apple Pencil: a sweep over text selects it at once (no long-press) and
+   * a tap opens a highlight, while a finger keeps scrolling. iPadOS marks
+   * Pencil touches as "stylus"; stopping only those touches keeps the page
+   * from scrolling under the Pencil.
+   */
+  private listenForPencil(): void {
+    const isStylus = (e: TouchEvent) =>
+      [...e.changedTouches].some(
+        (t) => (t as Touch & { touchType?: string }).touchType === "stylus",
+      );
+    const onPage = (e: Event) =>
+      !!(e.target as Element).closest?.(".pdf-page") &&
+      !(e.target as Element).closest(".pdf-overlay > *");
+    this.scroller.addEventListener(
+      "touchstart",
+      (e) => {
+        if (this.penSelects && isStylus(e) && onPage(e)) e.preventDefault();
+      },
+      { passive: false },
+    );
+    this.scroller.addEventListener(
+      "touchmove",
+      (e) => {
+        if (this.pen && isStylus(e)) e.preventDefault();
+      },
+      { passive: false },
+    );
+    this.scroller.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "pen" || !this.penSelects || !onPage(e)) return;
+      e.preventDefault();
+      this.pen = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+      this.scroller.classList.add("pen-drawing");
+    });
+    this.scroller.addEventListener("pointermove", (e) => {
+      const pen = this.pen;
+      if (!pen || e.pointerId !== pen.id) return;
+      if (!pen.moved && Math.hypot(e.clientX - pen.x, e.clientY - pen.y) < 6)
+        return;
+      if (!pen.moved) {
+        pen.moved = true;
+        pen.anchor = caretAt(pen.x, pen.y, "start");
+      }
+      const end = caretAt(e.clientX, e.clientY, "end");
+      if (pen.anchor && end) selectBetween(pen.anchor, end);
+    });
+    const finish = (e: PointerEvent) => {
+      const pen = this.pen;
+      if (!pen || e.pointerId !== pen.id) return;
+      this.pen = undefined;
+      this.scroller.classList.remove("pen-drawing");
+      if (e.type === "pointercancel") return;
+      if (!pen.moved) {
+        window.getSelection()?.removeAllRanges();
+        const target = document.elementFromPoint(e.clientX, e.clientY);
+        if (target) this.tapAt(e.clientX, e.clientY, target);
+        return;
+      }
+      if (this.selection()) this.onPenSelection?.();
+    };
+    this.scroller.addEventListener("pointerup", finish);
+    this.scroller.addEventListener("pointercancel", finish);
+  }
+
+  /** True while the Pencil is drawing a selection. */
+  get penDrawing(): boolean {
+    return !!this.pen?.moved;
+  }
+
+  /** Where a page, or a PDF y on it, sits in the scrolling content. */
+  docY(pageIndex: number, pdfY?: number): number {
+    const p = this.pages[pageIndex];
+    if (!p) return 0;
+    if (pdfY === undefined) return p.el.offsetTop;
+    const [, y] = p.viewport.convertToViewportPoint(0, pdfY);
+    return p.el.offsetTop + Math.max(0, Math.min(p.el.offsetHeight, y));
+  }
+
+  /** Scrolls a PDF rect into view, a third of the way down, and flashes it. */
+  scrollToRect(pageIndex: number, rect: number[]): void {
+    const p = this.pages[pageIndex];
+    if (!p) return;
+    const b = this.box(pageIndex, rect);
+    this.scroller.scrollTop =
+      p.el.offsetTop + b.top - this.scroller.clientHeight / 3;
+    const flash = document.createElement("div");
+    flash.className = "pdf-flash";
+    Object.assign(flash.style, {
+      left: `${b.left - 4}px`,
+      top: `${b.top - 4}px`,
+      width: `${Math.max(b.width, 22) + 8}px`,
+      height: `${Math.max(b.height, 22) + 8}px`,
+    });
+    p.overlay.append(flash);
+    setTimeout(() => flash.remove(), 1600);
+  }
+
+  /**
+   * The paper's sections: the PDF's own outline when it has one, otherwise
+   * numbered headings found in the text ("2. Methods", "3.1 Sample").
+   */
+  async headings(): Promise<Heading[]> {
+    const pdf = this.pdf;
+    if (!pdf) return [];
+    const result: Heading[] = [];
+    try {
+      const outline = (await pdf.getOutline()) ?? [];
+      const visit = async (items: typeof outline, depth: number) => {
+        for (const item of items) {
+          try {
+            const dest =
+              typeof item.dest === "string"
+                ? await pdf.getDestination(item.dest)
+                : item.dest;
+            if (Array.isArray(dest) && dest.length >= 2) {
+              const ref = dest[0];
+              const pageIndex =
+                typeof ref === "number"
+                  ? ref
+                  : await pdf.getPageIndex(ref as never);
+              const type = (dest[1] as { name?: string })?.name;
+              const y =
+                type === "XYZ" && typeof dest[3] === "number"
+                  ? dest[3]
+                  : ["FitH", "FitBH"].includes(type ?? "") &&
+                      typeof dest[2] === "number"
+                    ? dest[2]
+                    : type === "FitR" && typeof dest[5] === "number"
+                      ? dest[5]
+                      : undefined;
+              if (pageIndex >= 0 && pageIndex < pdf.numPages)
+                result.push({
+                  title: (item.title || "Untitled section").trim(),
+                  depth,
+                  pageIndex,
+                  y,
+                });
+            }
+          } catch {
+            /* An external or broken link: skip it, keep its children. */
+          }
+          if (item.items?.length && depth < 3)
+            await visit(item.items, depth + 1);
+        }
+      };
+      await visit(outline, 0);
+    } catch {
+      /* No readable outline. */
+    }
+    if (result.length >= 2) return result;
+    const texts: PageText[] = [];
+    for (let i = 0; i < this.pages.length; i++)
+      texts.push(await this.pageText(i));
+    return segmentPages(texts)
+      .filter((b) => b.heading && !b.kind)
+      .map((b) => {
+        const number = b.text.match(/^(\d+(?:\.\d+)*)/)?.[1] ?? "";
+        return {
+          title: b.text.replace(/\s+/g, " ").trim().slice(0, 90),
+          depth: Math.min(2, number ? number.split(".").length - 1 : 0),
+          pageIndex: b.pageIndex,
+          y: Math.max(...b.rects.map((r) => r[3])),
+        };
+      });
+  }
+
   scrollToPage(index: number): void {
     const p = this.pages[Math.min(Math.max(index, 0), this.pages.length - 1)];
     if (p) this.scroller.scrollTop = p.el.offsetTop - 8;
@@ -421,4 +610,52 @@ export class PDFView {
     this.observer?.disconnect();
     void this.pdf?.destroy();
   }
+}
+
+/** A caret at a point in the text layer, snapped to a word's edge. */
+function caretAt(
+  x: number,
+  y: number,
+  edge: "start" | "end",
+): Range | undefined {
+  const range = (
+    document as Document & {
+      caretRangeFromPoint?: (x: number, y: number) => Range | null;
+    }
+  ).caretRangeFromPoint?.(x, y);
+  if (!range) return undefined;
+  const node = range.startContainer;
+  if (node.nodeType !== Node.TEXT_NODE) return undefined;
+  if (!(node.parentElement?.closest(".textLayer") ?? null)) return undefined;
+  const text = node.textContent ?? "";
+  let offset = range.startOffset;
+  if (edge === "start")
+    while (offset > 0 && /\S/.test(text[offset - 1])) offset--;
+  else while (offset < text.length && /\S/.test(text[offset])) offset++;
+  const snapped = document.createRange();
+  snapped.setStart(node, offset);
+  snapped.collapse(true);
+  return snapped;
+}
+
+/** Selects the text between two carets, whichever comes first. */
+function selectBetween(a: Range, b: Range): void {
+  const range = document.createRange();
+  if (a.compareBoundaryPoints(Range.START_TO_START, b) <= 0) {
+    range.setStart(a.startContainer, a.startOffset);
+    range.setEnd(b.startContainer, b.startOffset);
+  } else {
+    // Drawn backwards: widen the word under the anchor to its end.
+    const text = a.startContainer.textContent ?? "";
+    let end = a.startOffset;
+    while (end < text.length && /\S/.test(text[end])) end++;
+    const textB = b.startContainer.textContent ?? "";
+    let start = b.startOffset;
+    while (start > 0 && /\S/.test(textB[start - 1])) start--;
+    range.setStart(b.startContainer, start);
+    range.setEnd(a.startContainer, end);
+  }
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
 }

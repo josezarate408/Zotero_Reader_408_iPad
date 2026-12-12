@@ -6,7 +6,13 @@ import { button, errorText, h, toast } from "../dom";
 import { PDFView, type Mark, type Selected } from "../pdfview";
 import { WORD_COLOR, definitionComment, isTerm } from "../shared/define";
 import { authorsFromCreators } from "../shared/guide";
-import { addRecentPaper, lastPage, setLastPage } from "../store";
+import {
+  addRecentPaper,
+  lastPage,
+  pencilSelects,
+  railOn,
+  setLastPage,
+} from "../store";
 import {
   children,
   createItem,
@@ -19,6 +25,7 @@ import {
 import { closeCards, defineWord, showCard } from "./explain";
 import { renderNotes } from "./notes";
 import { renderQuiz } from "./quiz";
+import { createRail, type Rail } from "./rail";
 
 /** The colors you use, as on the Mac. */
 export const COLORS = [
@@ -154,6 +161,8 @@ export async function openReader(
   readPane.append(status);
   const scroller = h("div", { class: "pdf-host" });
   const view = new PDFView(scroller);
+  view.penSelects = pencilSelects();
+  let rail: Rail | undefined;
   let annotations: Mark[] = [];
   const versions = new Map<string, number>();
 
@@ -161,6 +170,7 @@ export async function openReader(
     document.removeEventListener("selectionchange", onSelection);
     closeRing();
     closeCards();
+    rail?.destroy();
     view.destroy();
   };
 
@@ -171,12 +181,17 @@ export async function openReader(
     ]);
     status.textContent = "Opening…";
     readPane.append(scroller);
+    if (railOn()) readPane.classList.add("has-rail");
     await view.open(file);
     status.remove();
     for (const k of kids) versions.set(k.key, k.version);
     annotations = kids.map(toMark).filter((m): m is Mark => !!m);
     view.setMarks(annotations);
     view.scrollToPage(lastPage(paper.attachment.key));
+    if (railOn()) {
+      rail = createRail(readPane, view);
+      rail.setMarks(annotations);
+    }
   } catch (error) {
     status.className = "error";
     status.textContent = errorText(error);
@@ -202,6 +217,8 @@ export async function openReader(
   }
   function onSelection() {
     window.clearTimeout(selectionTimer);
+    // While the Pencil is still drawing, wait for it to lift.
+    if (view.penDrawing) return closeRing();
     selectionTimer = window.setTimeout(() => {
       const selected = view.selection();
       if (!selected) return closeRing();
@@ -209,6 +226,11 @@ export async function openReader(
     }, 450);
   }
   document.addEventListener("selectionchange", onSelection);
+  view.onPenSelection = () => {
+    window.clearTimeout(selectionTimer);
+    const selected = view.selection();
+    if (selected) openRing(selected);
+  };
 
   const openRing = (selected: Selected) => {
     closeRing();
@@ -338,6 +360,7 @@ export async function openReader(
     if (mark) {
       annotations.push(mark);
       view.setMarks(annotations);
+      rail?.setMarks(annotations);
     }
   };
 
@@ -402,6 +425,7 @@ export async function openReader(
             await deleteItem(mark.key, versions.get(mark.key) ?? 0);
             annotations = annotations.filter((m) => m.key !== mark.key);
             view.setMarks(annotations);
+            rail?.setMarks(annotations);
             toast("Deleted");
           } catch (error) {
             toast(errorText(error));

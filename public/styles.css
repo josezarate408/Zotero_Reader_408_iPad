@@ -668,3 +668,236 @@ textarea {
   opacity: 1;
   cursor: default;
 }
+
+/* ---- Strip on the right ---- */
+.read-pane {
+  position: relative;
+}
+.read-pane.has-rail .pdf-host {
+  margin-right: 44px;
+}
+.rail {
+  position: absolute;
+  right: 6px;
+  top: 10px;
+  bottom: 10px;
+  width: 32px;
+  border-radius: 9px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 5;
+  transition:
+    width 0.15s,
+    background 0.15s;
+}
+.rail.dragging {
+  width: 38px;
+  background: var(--accent-soft);
+  border-color: #c9bdf0;
+}
+.rail-ticks,
+.rail-chips {
+  position: absolute;
+  inset: 0;
+}
+.rail-tick {
+  position: absolute;
+  left: 4px;
+  height: 2px;
+  border-radius: 1px;
+  background: #9aa3b8;
+  margin-top: -1px;
+}
+.rail-tick.current {
+  background: #3b7ddd;
+  height: 3px;
+}
+.rail-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-radius: 7px;
+  background: rgba(59, 125, 221, 0.15);
+  border: 1.5px solid rgba(59, 125, 221, 0.55);
+  pointer-events: none;
+}
+.rail-chip {
+  position: absolute;
+  right: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--chip);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.rail-chip.many {
+  width: 16px;
+  height: 16px;
+  right: 2px;
+  font: 700 9px/16px system-ui;
+  text-align: center;
+  color: #222;
+}
+.rail-chip::after {
+  /* A bigger target for a fingertip than the mark itself. */
+  content: "";
+  position: absolute;
+  inset: -6px -4px;
+}
+.rail-labels {
+  position: absolute;
+  right: 48px;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  z-index: 6;
+}
+.rail-labels[hidden] {
+  display: none;
+}
+.rail-label {
+  position: absolute;
+  right: 0;
+  max-width: 300px;
+  min-height: 30px;
+  padding: 4px 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+.rail-label.near {
+  background: #3b7ddd;
+  border-color: #3b7ddd;
+  color: #fff;
+}
+.rail-bubble {
+  position: absolute;
+  right: 52px;
+  z-index: 7;
+  max-width: 320px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #1f2430;
+  color: #fff;
+  font-size: 13px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+.rail-bubble[hidden] {
+  display: none;
+}
+.rail-bubble b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rail-bubble small {
+  color: #b9c1d4;
+}
+.rail-pop {
+  position: absolute;
+  right: 50px;
+  z-index: 8;
+  width: min(340px, 70vw);
+  max-height: 60%;
+  overflow-y: auto;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1.5px solid #d9cff5;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+}
+.rail-pop h5 {
+  margin: 2px 6px 6px;
+  font-size: 11px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.rail-row {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  width: 100%;
+  padding: 8px 6px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  font-size: 13px;
+}
+.rail-row:active,
+.rail-row:hover {
+  background: var(--accent-soft);
+}
+.rail-row i {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  margin-top: 4px;
+  border-radius: 3px;
+}
+.rail-row-text em {
+  display: block;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--muted);
+}
+.rail-row-page {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.pdf-flash {
+  position: absolute;
+  border: 2.5px solid var(--accent);
+  border-radius: 6px;
+  pointer-events: none;
+  animation: pdf-flash 1.6s ease-out forwards;
+}
+@keyframes pdf-flash {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* The Pencil draws a selection instead of scrolling or opening a menu. */
+.pdf-host .textLayer {
+  -webkit-touch-callout: none;
+}
+.pen-drawing {
+  user-select: text;
+}
+.settings .toggle {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin: 10px 0;
+}
+.settings .toggle input {
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.settings .toggle small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}

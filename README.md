@@ -6,28 +6,31 @@ It is a web app: open it in Safari and add it to your Home Screen. It does not r
 
 ## What it does
 
-| | |
-|---|---|
-| **Library** | Your papers and collections from Zotero, plus the papers you read recently on this iPad. |
-| **Read** | The PDF, with all your highlights. Select text with your finger or Apple Pencil and a color ring appears. |
-| **Your colors** | Red = question, green = evidence, yellow = key point, purple = word I looked up, orange = sticky note. Saved to Zotero right away. |
-| **Explain** | A card under the passage: *In short*, *What it means*, *Why it matters*. |
-| **Define** | Highlight a word in purple and its definition appears and is saved on the highlight, as on the Mac. |
-| **Notes** | The paper's notes from Zotero, including the plugin's “Notes by section”. View only. |
-| **Quiz** | One question per section of the paper, plus questions on your purple words. Each answer shows why, with the passage and a link to it in the PDF. |
+|                        |                                                                                                                                                                                                                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Library**            | Your papers and collections from Zotero, plus the papers you read recently on this iPad.                                                                                                                                                                                             |
+| **Read**               | The PDF, with all your highlights. Select text with your finger (press and hold) or sweep the Apple Pencil over it, and a color ring appears.                                                                                                                                        |
+| **Strip on the right** | The whole paper on one strip: section ticks, your highlights as colored marks, and a band for where you are. Drag it to move through the paper; tap a mark to list its highlights and jump to one; hold the Pencil above it (or press and hold with a finger) to see section titles. |
+| **Your colors**        | Red = question, green = evidence, yellow = key point, purple = word I looked up, orange = sticky note. Saved to Zotero right away.                                                                                                                                                   |
+| **Explain**            | A card under the passage: _In short_, _What it means_, _Why it matters_.                                                                                                                                                                                                             |
+| **Define**             | Highlight a word in purple and its definition appears and is saved on the highlight, as on the Mac.                                                                                                                                                                                  |
+| **Notes**              | The paper's notes from Zotero, including the plugin's “Notes by section”. View only.                                                                                                                                                                                                 |
+| **Quiz**               | One question per section of the paper, plus questions on your purple words. Each answer shows why, with the passage and a link to it in the PDF.                                                                                                                                     |
 
-Tap a highlight to explain it again, see its definition or delete it.
+Tap a highlight (finger or Pencil) to explain it again, see its definition or delete it.
+
+Both the strip and Pencil selecting can be turned off in **Settings → Reading**. Showing titles by hovering the Pencil needs an iPad with Pencil hover (recent iPad Pro and iPad Air); press and hold works on every iPad.
 
 ### Only in the desktop plugin
 
-Mind maps and project maps, writing “Notes by section”, the right-side bar, Focus mode, the eraser, trimming highlights and image boxes stay in the desktop plugin.
+Mind maps and project maps, writing “Notes by section”, Focus mode, the eraser, trimming highlights and image boxes stay in the desktop plugin.
 
 ## Set up (once)
 
 1. **Open the app** in Safari on your iPad: `https://josezarate408.github.io/Zotero_Reader_408_iPad/`
-2. **Add to Home Screen:** tap the Share button, then *Add to Home Screen*. It then opens full screen like an app.
-3. **Zotero key:** create one at [zotero.org/settings/keys/new](https://www.zotero.org/settings/keys/new). Turn on *Allow library access* and *Allow write access* (needed to save highlights). Paste it in the app's Settings and tap *Connect*.
-4. **AI key:** choose your AI provider (DeepSeek, OpenAI, Claude, Gemini or OpenRouter), paste your API key and tap *Save and test*.
+2. **Add to Home Screen:** tap the Share button, then _Add to Home Screen_. It then opens full screen like an app.
+3. **Zotero key:** create one at [zotero.org/settings/keys/new](https://www.zotero.org/settings/keys/new). Turn on _Allow library access_ and _Allow write access_ (needed to save highlights). Paste it in the app's Settings and tap _Connect_.
+4. **AI key:** choose your AI provider (DeepSeek, OpenAI, Claude, Gemini or OpenRouter), paste your API key and tap _Save and test_.
 
 Your PDFs need to be in Zotero's online storage, the same as for the Zotero iPad app. If a paper opens in the Zotero iPad app, it opens here.
 

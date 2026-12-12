@@ -10,9 +10,31 @@ import {
   setAIKey,
   setAIModel,
   setAIProvider,
+  pencilSelects,
+  railOn,
+  setPencilSelects,
+  setRailOn,
   zoteroAccount,
 } from "../store";
 import { checkKey } from "../zotero";
+
+/** A labelled on/off switch saved straight away. */
+function toggle(
+  label: string,
+  detail: string,
+  on: boolean,
+  save: (on: boolean) => void,
+): HTMLElement {
+  const box = h("input", { type: "checkbox" });
+  box.checked = on;
+  box.addEventListener("change", () => save(box.checked));
+  return h(
+    "label",
+    { class: "toggle" },
+    box,
+    h("span", {}, h("b", {}, label), h("small", {}, detail)),
+  );
+}
 
 export function renderSettings(root: HTMLElement, done: () => void): void {
   const account = zoteroAccount();
@@ -178,6 +200,23 @@ export function renderSettings(root: HTMLElement, done: () => void): void {
         h("label", {}, "API key ", key),
         h("div", { class: "row" }, test, removeKey),
         aiStatus,
+      ),
+      h(
+        "section",
+        {},
+        h("h2", {}, "3. Reading"),
+        toggle(
+          "Strip on the right",
+          "Sections, your highlights and where you are, for the whole paper. Drag it to move through the paper.",
+          railOn(),
+          setRailOn,
+        ),
+        toggle(
+          "Apple Pencil selects text",
+          "Sweep the Pencil over words to select them at once; your finger still scrolls. Turn off to let the Pencil scroll.",
+          pencilSelects(),
+          setPencilSelects,
+        ),
       ),
       h(
         "section",

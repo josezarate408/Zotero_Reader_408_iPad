@@ -98,3 +98,17 @@ export function addRecentPaper(key: string): void {
   const list = [key, ...recentPapers().filter((k) => k !== key)].slice(0, 20);
   write("recent", JSON.stringify(list));
 }
+
+/** Reading options: the strip on the right, and Pencil sweeps selecting text. */
+export function railOn(): boolean {
+  return get("rail") !== "off";
+}
+export function setRailOn(on: boolean): void {
+  write("rail", on ? "" : "off");
+}
+export function pencilSelects(): boolean {
+  return get("pencilSelect") !== "off";
+}
+export function setPencilSelects(on: boolean): void {
+  write("pencilSelect", on ? "" : "off");
+}
