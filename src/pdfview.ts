@@ -615,7 +615,13 @@ export class PDFView {
    * The paper's sections: the PDF's own outline when it has one, otherwise
    * numbered headings found in the text ("2. Methods", "3.1 Sample").
    */
-  async headings(): Promise<Heading[]> {
+  private headingsFound?: Promise<Heading[]>;
+  /** Found once and shared by the strip and the quiz. */
+  headings(): Promise<Heading[]> {
+    this.headingsFound ??= this.findHeadings();
+    return this.headingsFound;
+  }
+  private async findHeadings(): Promise<Heading[]> {
     const pdf = this.pdf;
     if (!pdf) return [];
     const result: Heading[] = [];
@@ -729,6 +735,10 @@ export class PDFView {
   }
 
   private lastReported = -1;
+  /** The page last shown on screen, still known while the PDF is hidden. */
+  get lastPage(): number {
+    return Math.max(0, this.lastReported);
+  }
   private reportPage(): void {
     const page = this.currentPage();
     if (page !== this.lastReported) {

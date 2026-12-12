@@ -1065,3 +1065,30 @@ button.link {
   height: 12px;
   border-radius: 3px;
 }
+.chapter-head {
+  margin: 18px 0 6px;
+  font-size: 15px;
+  color: var(--muted);
+}
+.chapter-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.chapter-list .chapter {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  color: var(--ink);
+}
+.chapter-list .chapter small {
+  color: var(--muted);
+}
+.chapter-list .chapter.reading {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}

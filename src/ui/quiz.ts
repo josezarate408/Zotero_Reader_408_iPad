@@ -25,6 +25,12 @@ import {
   type QuizQuestion,
 } from "../shared/quizModel";
 import { segmentPages } from "../shared/segmenter";
+import {
+  chapterAt,
+  chaptersFrom,
+  isBook,
+  type Chapter,
+} from "../shared/chapters";
 
 type Options = {
   view: PDFView;
@@ -35,7 +41,76 @@ type Options = {
 };
 
 export function renderQuiz(pane: HTMLElement, options: Options): void {
-  const start = () =>
+  const { view } = options;
+  const book = isBook(view.numPages);
+  // The chapter being quizzed, for a book; the whole PDF otherwise.
+  let chapter: Chapter | undefined;
+
+  const start = () => (book ? chooseChapter() : startPaper());
+
+  /** A book is quizzed one chapter at a time: pick which. */
+  const chooseChapter = async () => {
+    pane.replaceChildren(
+      h("p", { class: "loading", role: "status" }, "Finding the chapters…"),
+    );
+    const chapters = chaptersFrom(await view.headings(), view.numPages);
+    const reading = chapterAt(chapters, view.lastPage);
+    const list = h("div", { class: "chapter-list" });
+    for (const c of chapters) {
+      const pages =
+        c.start === c.end
+          ? `p. ${view.pageLabel(c.start)}`
+          : `pp. ${view.pageLabel(c.start)}–${view.pageLabel(c.end)}`;
+      const words = options
+        .words()
+        .filter((m) => m.pageIndex >= c.start && m.pageIndex <= c.end).length;
+      list.append(
+        button(
+          "",
+          () => {
+            chapter = c;
+            void run();
+          },
+          { class: `chapter${c === reading ? " reading" : ""}` },
+        ),
+      );
+      (list.lastChild as HTMLElement).append(
+        h("b", {}, c.title),
+        h(
+          "small",
+          {},
+          `${pages}${words ? ` · ${words} purple word${words > 1 ? "s" : ""}` : ""}${c === reading ? " · you're reading this" : ""}`,
+        ),
+      );
+    }
+    pane.replaceChildren(
+      h(
+        "div",
+        { class: "quiz-start" },
+        h("h2", {}, "Quiz me on a chapter"),
+        h(
+          "p",
+          {},
+          `This is a book (${view.numPages} pages), so the quiz covers one chapter at a time: a question for each section of the chapter, plus the words you highlighted in purple there.`,
+        ),
+        reading
+          ? button(
+              `Quiz the chapter I'm reading: ${reading.title}`,
+              () => {
+                chapter = reading;
+                void run();
+              },
+              { class: "primary" },
+            )
+          : null,
+        h("h3", { class: "chapter-head" }, "Or choose a chapter"),
+        list,
+      ),
+    );
+    list.querySelector(".reading")?.scrollIntoView({ block: "center" });
+  };
+
+  const startPaper = () =>
     pane.replaceChildren(
       h(
         "div",
@@ -72,10 +147,11 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
     controller = new AbortController();
     const signal = controller.signal;
     try {
-      loading("Reading every page…");
-      const { view } = options;
+      const first = chapter?.start ?? 0;
+      const last = chapter?.end ?? view.numPages - 1;
+      loading(chapter ? `Reading “${chapter.title}”…` : "Reading every page…");
       const raw = [];
-      for (let i = 0; i < view.numPages; i++) raw.push(await view.pageText(i));
+      for (let i = first; i <= last; i++) raw.push(await view.pageText(i));
       const pages: PageText[] = raw.map((p) => ({
         pageIndex: p.pageIndex,
         label: view.pageLabel(p.pageIndex),
@@ -84,8 +160,13 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
       const text = paperText(pages);
       if (text.length < 500)
         throw new Error(
-          "This PDF has too little text to quiz on (it may be a scan without a text layer).",
+          chapter
+            ? "This chapter has too little text to quiz on. Choose a longer one."
+            : "This PDF has too little text to quiz on (it may be a scan without a text layer).",
         );
+      const docTitle = chapter
+        ? `${options.title}, chapter “${chapter.title}”`
+        : options.title;
       const headings = segmentPages(raw)
         .filter((b) => b.heading)
         .map((b) => b.text)
@@ -100,7 +181,7 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
                 { role: "system", content: SECTIONS_SYSTEM },
                 {
                   role: "user",
-                  content: questionPrompt(options.title, text, headings),
+                  content: questionPrompt(docTitle, text, headings),
                 },
               ],
               { json: true, maxTokens: 800, signal },
@@ -117,7 +198,7 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
             { role: "system", content: QUESTION_SYSTEM },
             {
               role: "user",
-              content: questionPrompt(options.title, text, headings, cover),
+              content: questionPrompt(docTitle, text, headings, cover),
             },
           ],
           { json: true, maxTokens, signal },
@@ -126,10 +207,13 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
         ? sectionBatches(sections).map((cover) => batch(cover, 5000))
         : [batch([], 8000)];
       const words = pickWords(
-        options.words().map((m) => ({
-          term: termOf(m.text),
-          definition: m.comment,
-        })),
+        options
+          .words()
+          .filter((m) => m.pageIndex >= first && m.pageIndex <= last)
+          .map((m) => ({
+            term: termOf(m.text),
+            definition: m.comment,
+          })),
       );
       const wordBatch = words.length
         ? chat(
@@ -137,7 +221,7 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
               { role: "system", content: WORDS_SYSTEM },
               {
                 role: "user",
-                content: wordsPrompt(options.title, text, words),
+                content: wordsPrompt(docTitle, text, words),
               },
             ],
             { json: true, maxTokens: 3000, signal },
@@ -267,6 +351,9 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
           { class: "primary" },
         ),
         button("New questions", () => void run()),
+        book
+          ? button("Quiz another chapter", () => void chooseChapter())
+          : null,
       ),
     );
   };
