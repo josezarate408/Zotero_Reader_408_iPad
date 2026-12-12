@@ -15,11 +15,13 @@ It is a web app: open it in Safari and add it to your Home Screen. It does not r
 | **Explain**            | A card under the passage: _In short_, _What it means_, _Why it matters_.                                                                                                                                                                                                             |
 | **Define**             | Highlight a word in purple and its definition appears and is saved on the highlight, as on the Mac.                                                                                                                                                                                  |
 | **Notes**              | The paper's notes from Zotero, including the plugin's “Notes by section”. View only.                                                                                                                                                                                                 |
-| **Quiz**               | One question per section of the paper, plus questions on your purple words. Each answer shows why, with the passage and a link to it in the PDF.                                                                                                                                     |
+| **Quiz**               | One question per section of the paper, plus questions on your purple words. Books are quizzed one chapter at a time, with a score for each chapter. Each answer shows why, with the passage and a link to it in the PDF.                                                             |
 
 Tap a highlight (finger or Pencil) to explain it again, see its definition or delete it.
 
 Both the strip and Pencil selecting can be turned off in **Settings → Reading**. Showing titles by hovering the Pencil needs an iPad with Pencil hover (recent iPad Pro and iPad Air); press and hold works on every iPad.
+
+**Battery.** The app does nothing in the background: no polling, and pages stop drawing when you switch apps. Only pages near the screen are drawn, and a book's sections and chapters are found once and kept. **Settings → Reading → Battery saver** draws pages at a lower resolution (about a third of the pixels), for long reading sessions.
 
 ### Only in the desktop plugin
 

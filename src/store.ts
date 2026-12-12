@@ -157,6 +157,30 @@ export function pencilSelects(): boolean {
 export function setPencilSelects(on: boolean): void {
   write("pencilSelect", on ? "" : "off");
 }
+/** Battery saver: pages drawn at a lower resolution. */
+export function batterySaver(): boolean {
+  return get("batterySaver") === "on";
+}
+export function setBatterySaver(on: boolean): void {
+  write("batterySaver", on ? "on" : "");
+}
+
+/** Sections found in a PDF, kept so they aren't searched for again. */
+const HEADINGS_VERSION = 1;
+export function keptHeadings<T>(attachmentKey: string): T[] | undefined {
+  try {
+    const saved = JSON.parse(get(`heads.${attachmentKey}`) || "null");
+    return saved?.v === HEADINGS_VERSION ? saved.list : undefined;
+  } catch {
+    return undefined;
+  }
+}
+export function keepHeadings<T>(attachmentKey: string, list: T[]): void {
+  write(
+    `heads.${attachmentKey}`,
+    JSON.stringify({ v: HEADINGS_VERSION, list }),
+  );
+}
 
 /** Whether this browser lets the app keep anything between visits. */
 export function storageWorks(): boolean {

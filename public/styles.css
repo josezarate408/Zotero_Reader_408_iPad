@@ -237,6 +237,8 @@ textarea {
 }
 .pdf-page {
   position: relative;
+  /* Pages off screen are skipped when Safari lays out and paints. */
+  content-visibility: auto;
   margin: 0 auto 14px;
   background: #fff;
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.18);
@@ -836,9 +838,6 @@ textarea {
 .rail-label[data-depth="2"],
 .rail-label[data-depth="3"] {
   font-size: 12.5px;
-}
-.rail-label[data-far] {
-  filter: blur(0.6px);
 }
 .rail-label[data-emphasis] {
   background: #000;

@@ -3,7 +3,7 @@
  * Quiz me (Quiz).
  */
 import { button, errorText, h, toast } from "../dom";
-import { PDFView, type Mark, type Selected } from "../pdfview";
+import { PDFView, type Heading, type Mark, type Selected } from "../pdfview";
 import { WORD_COLOR, definitionComment, isTerm } from "../shared/define";
 import { authorsFromCreators } from "../shared/guide";
 import {
@@ -14,6 +14,9 @@ import {
   setStorageBlocked,
   storageBlocked,
   setLastPage,
+  batterySaver,
+  keepHeadings,
+  keptHeadings,
 } from "../store";
 import {
   children,
@@ -170,6 +173,11 @@ export async function openReader(
   const scroller = h("div", { class: "pdf-host" });
   const view = new PDFView(scroller);
   view.penSelects = pencilSelects();
+  view.lowPower = batterySaver();
+  view.headingCache = {
+    get: () => keptHeadings<Heading>(paper.attachment.key),
+    set: (list) => keepHeadings(paper.attachment.key, list),
+  };
   // Pages with no selectable text: a scan, or a text layer Safari failed on.
   const textPages = new Map<number, number>();
   let textWarned = false;

@@ -17,6 +17,8 @@ import {
   fromHomeScreen,
   storageWorks,
   zoteroAccount,
+  batterySaver,
+  setBatterySaver,
 } from "../store";
 import { checkKey } from "../zotero";
 import { forgetAllPDFs, savedSummary } from "../pdfStore";
@@ -261,6 +263,12 @@ export function renderSettings(root: HTMLElement, done: () => void): void {
           "Sweep the Pencil over words to select them at once; your finger still scrolls. Turn off to let the Pencil scroll.",
           pencilSelects(),
           setPencilSelects,
+        ),
+        toggle(
+          "Battery saver",
+          "Draws pages at a slightly lower sharpness, which takes much less work for each page. Text stays readable; small print looks a little softer.",
+          batterySaver(),
+          setBatterySaver,
         ),
         savedLine,
       ),

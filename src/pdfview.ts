@@ -81,6 +81,18 @@ export class PDFView {
   onPenSelection?: () => void;
   /** Whether sweeping the Pencil over text selects it. */
   penSelects = true;
+  /** Battery saver: pages drawn at a lower resolution. */
+  lowPower = false;
+  /** Sections found earlier for this PDF, and where to keep new ones. */
+  headingCache?: {
+    get(): Heading[] | undefined;
+    set(headings: Heading[]): void;
+  };
+  private onResize?: () => void;
+  private startHolding?: () => void;
+  private stopHolding?: () => void;
+  private onVisibility?: () => void;
+  private gone = false;
   private pen?: {
     id: number;
     x: number;
@@ -99,10 +111,17 @@ export class PDFView {
     });
     this.listenForPencil();
     let resizeTimer: number | undefined;
-    window.addEventListener("resize", () => {
+    this.onResize = () => {
       window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => void this.relayout(), 300);
-    });
+    };
+    window.addEventListener("resize", this.onResize);
+    // In the background (another app, or the iPad asleep) nothing is drawn;
+    // drawing picks up again when the reader comes back.
+    this.onVisibility = () => {
+      if (!document.hidden) this.update();
+    };
+    document.addEventListener("visibilitychange", this.onVisibility);
     let frame = 0;
     this.scroller.addEventListener(
       "scroll",
@@ -241,7 +260,8 @@ export class PDFView {
     this.pumping = true;
     try {
       let next: PageView | undefined;
-      while ((next = this.queue.shift())) await this.draw(next).catch(() => {});
+      while (!document.hidden && !this.gone && (next = this.queue.shift()))
+        await this.draw(next).catch(() => {});
     } finally {
       this.pumping = false;
     }
@@ -251,7 +271,12 @@ export class PDFView {
     if (p.drawn) return Promise.resolve();
     if (p.drawing) return p.drawing;
     p.drawing = (async () => {
-      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      // The iPad's screen has 2 pixels per point; battery saver draws 1.25,
+      // under half the pixels, a little softer.
+      const ratio = Math.min(
+        window.devicePixelRatio || 1,
+        this.lowPower ? 1.25 : 2,
+      );
       p.canvas.width = Math.floor(p.viewport.width * ratio);
       p.canvas.height = Math.floor(p.viewport.height * ratio);
       p.canvas.style.width = `${Math.floor(p.viewport.width)}px`;
@@ -515,17 +540,23 @@ export class PDFView {
       },
       { passive: false },
     );
-    this.scroller.addEventListener(
-      "touchmove",
-      (e) => {
-        if (this.pen && isStylus(e)) e.preventDefault();
-      },
-      { passive: false },
-    );
+    // Listening to every touch move without "passive" makes each finger
+    // scroll wait for this page's script, so it is only listened to while
+    // the Pencil draws.
+    const holdStill = (e: TouchEvent) => {
+      if (this.pen && isStylus(e)) e.preventDefault();
+    };
+    this.stopHolding = () =>
+      this.scroller.removeEventListener("touchmove", holdStill);
+    this.startHolding = () =>
+      this.scroller.addEventListener("touchmove", holdStill, {
+        passive: false,
+      });
     this.scroller.addEventListener("pointerdown", (e) => {
       if (e.pointerType !== "pen" || !this.penSelects || !onPage(e)) return;
       e.preventDefault();
       this.pen = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+      this.startHolding?.();
       this.scroller.classList.add("pen-drawing");
     });
     // The Pencil reports up to 240 moves a second; the selection only needs
@@ -563,6 +594,7 @@ export class PDFView {
         }
       }
       this.pen = undefined;
+      this.stopHolding?.();
       this.scroller.classList.remove("pen-drawing");
       if (e.type === "pointercancel") return;
       if (!pen.moved) {
@@ -618,7 +650,13 @@ export class PDFView {
   private headingsFound?: Promise<Heading[]>;
   /** Found once and shared by the strip and the quiz. */
   headings(): Promise<Heading[]> {
-    this.headingsFound ??= this.findHeadings();
+    this.headingsFound ??= (async () => {
+      const kept = this.headingCache?.get();
+      if (kept) return kept;
+      const found = await this.findHeadings();
+      this.headingCache?.set(found);
+      return found;
+    })();
     return this.headingsFound;
   }
   private async findHeadings(): Promise<Heading[]> {
@@ -748,7 +786,13 @@ export class PDFView {
   }
 
   destroy(): void {
+    this.gone = true;
+    this.queue = [];
+    for (const p of this.pages) p.task?.cancel();
     this.observer?.disconnect();
+    if (this.onResize) window.removeEventListener("resize", this.onResize);
+    if (this.onVisibility)
+      document.removeEventListener("visibilitychange", this.onVisibility);
     void this.pdf?.destroy();
   }
 }
