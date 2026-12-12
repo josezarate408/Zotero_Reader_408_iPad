@@ -33,11 +33,13 @@ import { createRail, type Rail } from "./rail";
 
 /** The colors you use, as on the Mac. */
 export const COLORS = [
-  { id: "question", label: "Question", color: "#ff6666" },
-  { id: "evidence", label: "Evidence", color: "#5fb236" },
-  { id: "key_point", label: "Key point", color: "#ffd400" },
-  { id: "word", label: "Word I looked up", color: WORD_COLOR },
-  { id: "note", label: "Sticky note", color: "#f19837" },
+  { id: "question", label: "Question", short: "Question", color: "#ff6666" },
+  { id: "evidence", label: "Evidence", short: "Evidence", color: "#5fb236" },
+  { id: "key_point", label: "Key point", short: "Key point", color: "#ffd400" },
+  // Zotero's own blue: things worth knowing that aren't the argument itself.
+  { id: "info", label: "General info", short: "Info", color: "#2ea8e5" },
+  { id: "word", label: "Word I looked up", short: "Word", color: WORD_COLOR },
+  { id: "note", label: "Sticky note", short: "Note", color: "#f19837" },
 ] as const;
 
 const labelOf = (color: string) =>
@@ -340,11 +342,12 @@ export async function openReader(
       "aria-label": "Highlight colors",
     });
     for (const c of COLORS) {
-      const dot = h("button", {
-        class: "dot",
-        title: c.label,
-        "aria-label": c.label,
-      });
+      const dot = h(
+        "button",
+        { class: "dot", title: c.label, "aria-label": c.label },
+        h("i", {}),
+        h("span", {}, c.short),
+      );
       onPress(dot, () => void choose(c.id, selected));
       dot.style.setProperty("--dot", c.color);
       el.append(dot);
@@ -369,11 +372,11 @@ export async function openReader(
     const wanted = fits ? below : selected.box.top - 66;
     // Always somewhere on screen, even for a selection scrolled out of view.
     el.style.top = `${Math.min(Math.max(70, wanted), window.innerHeight - 70)}px`;
+    document.body.append(el);
     el.style.left = `${Math.min(
       Math.max(8, selected.box.left),
-      window.innerWidth - 330,
+      window.innerWidth - el.offsetWidth - 8,
     )}px`;
-    document.body.append(el);
     ring = el;
   };
 
@@ -514,6 +517,12 @@ export async function openReader(
     const outside = (e: Event) => {
       if (!menu.contains(e.target as Node)) done();
     };
+    const kind = labelOf(mark.color);
+    if (kind) {
+      const swatch = h("i", {});
+      swatch.style.background = mark.color;
+      menu.append(h("p", { class: "mark-kind" }, swatch, kind));
+    }
     if (mark.comment)
       menu.append(h("p", { class: "mark-comment" }, mark.comment));
     const target = {

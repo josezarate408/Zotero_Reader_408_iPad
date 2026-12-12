@@ -300,21 +300,43 @@ textarea {
   z-index: 50;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 2px;
   padding: 8px 10px;
   background: var(--panel);
   border-radius: 26px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
 }
 .ring .dot {
+  /* A color with its meaning underneath. */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 58px;
+  min-height: 0;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--ink);
+}
+.ring .dot i {
+  display: block;
   width: 34px;
   height: 34px;
-  min-height: 0;
-  padding: 0;
   border-radius: 50%;
   border: 2px solid #fff;
   background: var(--dot);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.ring .dot span {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.1;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.ring .dot:active i {
+  transform: scale(0.9);
 }
 .ring .explain {
   background: var(--accent);
@@ -1029,4 +1051,17 @@ button.link {
 .storage-note.bad {
   background: #fdecec;
   color: #7a1d1d;
+}
+.mark-kind {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 2px 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.mark-kind i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
 }
