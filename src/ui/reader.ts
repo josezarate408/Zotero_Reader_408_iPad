@@ -11,6 +11,8 @@ import {
   lastPage,
   pencilSelects,
   railOn,
+  setStorageBlocked,
+  storageBlocked,
   setLastPage,
 } from "../store";
 import {
@@ -20,6 +22,7 @@ import {
   pdfFile,
   shortCitation,
   updateItem,
+  ZoteroError,
   type Item,
 } from "../zotero";
 import { forgetPDF, savePDF, savedPDF } from "../pdfStore";
@@ -77,7 +80,7 @@ export async function openReader(
   paper: Paper,
   goBack: () => void,
   openSettings: () => void,
-  options: { pick?: boolean } = {},
+  options: { pick?: boolean; download?: boolean } = {},
 ): Promise<void> {
   const info = paper.parent?.data ?? paper.attachment.data;
   const title = info.title || paper.attachment.data.title || "Untitled";
@@ -221,8 +224,19 @@ export async function openReader(
   } else {
     try {
       if (options.pick) throw new Error("Choose this paper's PDF again.");
+      if (storageBlocked() && !options.download)
+        throw new Error(
+          "Zotero's file storage doesn't let this app download PDFs, so open this paper's PDF from Files once.",
+        );
       file = await pdfFile(attachmentKey);
+      setStorageBlocked(false);
     } catch (error) {
+      if (
+        !options.pick &&
+        !(storageBlocked() && !options.download) &&
+        !(error instanceof ZoteroError && error.status === 404)
+      )
+        setStorageBlocked(true);
       // Zotero's storage could not be read from Safari: use the Files app,
       // once; the PDF is kept on this iPad for next time.
       const picked = await pickPDF(status, errorText(error), zoteroName);
@@ -295,7 +309,7 @@ export async function openReader(
       const selected = view.selection();
       if (!selected) return closeRing();
       openRing(selected);
-    }, 450);
+    }, 280);
   }
   document.addEventListener("selectionchange", onSelection);
   view.onPenSelection = () => {

@@ -43,6 +43,7 @@ type PageView = {
   viewport: PageViewport;
   drawn: boolean;
   drawing?: Promise<void>;
+  task?: { cancel(): void };
   textDone: boolean;
 };
 
@@ -65,6 +66,8 @@ export class PDFView {
   private labels: string[] | null = null;
   private marks: Mark[] = [];
   private scale = 1;
+  /** Each page's offset in the scrolling content, measured once per layout. */
+  private tops: number[] = [];
   private observer?: IntersectionObserver;
   private visible = new Set<number>();
   private texts = new Map<number, Promise<PageText>>();
@@ -100,9 +103,18 @@ export class PDFView {
       window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => void this.relayout(), 300);
     });
-    this.scroller.addEventListener("scroll", () => this.reportPage(), {
-      passive: true,
-    });
+    let frame = 0;
+    this.scroller.addEventListener(
+      "scroll",
+      () => {
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          this.reportPage();
+        });
+      },
+      { passive: true },
+    );
   }
 
   get numPages(): number {
@@ -113,9 +125,11 @@ export class PDFView {
     this.pdf = await pdfjs.getDocument({ data, isEvalSupported: false })
       .promise;
     this.labels = await this.pdf.getPageLabels().catch(() => null);
-    const pages: PDFPageProxy[] = [];
-    for (let i = 1; i <= this.pdf.numPages; i++)
-      pages.push(await this.pdf.getPage(i));
+    // All pages at once: the worker answers in parallel instead of one by one.
+    const pdf = this.pdf;
+    const pages = await Promise.all(
+      Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)),
+    );
     this.build(pages);
   }
 
@@ -146,6 +160,9 @@ export class PDFView {
       el.style.height = `${Math.floor(viewport.height)}px`;
       el.style.setProperty("--scale-factor", String(this.scale));
       const canvas = document.createElement("canvas");
+      // Empty until drawn (a new canvas is 300×150 pixels otherwise).
+      canvas.width = 0;
+      canvas.height = 0;
       const marks = document.createElement("div");
       marks.className = "pdf-marks";
       const textLayer = document.createElement("div");
@@ -179,6 +196,7 @@ export class PDFView {
       { root: this.scroller, rootMargin: "600px 0px" },
     );
     for (const p of this.pages) this.observer.observe(p.el);
+    this.tops = this.pages.map((p) => p.el.offsetTop);
     this.onLayout?.();
   }
 
@@ -191,18 +209,41 @@ export class PDFView {
     this.scrollToPage(current);
   }
 
-  /** Draws pages near the screen and frees the canvases of far ones. */
+  /**
+   * Draws pages near the screen, one at a time and the visible ones first,
+   * and frees (or stops drawing) the canvases of far ones. Drawing several
+   * pages at once made scrolling stutter on the iPad.
+   */
   private update(): void {
-    const near = [...this.visible];
-    const lo = Math.min(...near) - 1,
-      hi = Math.max(...near) + 1;
+    const near = [...this.visible].sort((a, b) => a - b);
+    if (!near.length) return;
+    const lo = near[0] - 1,
+      hi = near[near.length - 1] + 1;
     for (const p of this.pages) {
-      if (p.index >= lo && p.index <= hi) void this.draw(p);
-      else if (p.drawn && (p.index < lo - 2 || p.index > hi + 2)) {
+      if (p.index >= lo - 2 && p.index <= hi + 2) continue;
+      p.task?.cancel();
+      if (p.drawn) {
         p.canvas.width = 0;
         p.canvas.height = 0;
         p.drawn = false;
       }
+    }
+    const order = [...near, lo, hi].filter(
+      (i, k, all) => i >= 0 && i < this.pages.length && all.indexOf(i) === k,
+    );
+    this.queue = order.map((i) => this.pages[i]).filter((p) => !p.drawn);
+    void this.pump();
+  }
+  private queue: PageView[] = [];
+  private pumping = false;
+  private async pump(): Promise<void> {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      let next: PageView | undefined;
+      while ((next = this.queue.shift())) await this.draw(next).catch(() => {});
+    } finally {
+      this.pumping = false;
     }
   }
 
@@ -216,11 +257,22 @@ export class PDFView {
       p.canvas.style.width = `${Math.floor(p.viewport.width)}px`;
       p.canvas.style.height = `${Math.floor(p.viewport.height)}px`;
       const context = p.canvas.getContext("2d")!;
-      await p.page.render({
+      const task = p.page.render({
         canvasContext: context,
         viewport: p.viewport,
         transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined,
-      }).promise;
+      });
+      p.task = task;
+      try {
+        await task.promise;
+      } catch {
+        // Cancelled because it scrolled far away: draw it again when near.
+        p.canvas.width = 0;
+        p.canvas.height = 0;
+        return;
+      } finally {
+        p.task = undefined;
+      }
       if (!p.textDone) {
         p.textDone = true;
         try {
@@ -506,9 +558,10 @@ export class PDFView {
   docY(pageIndex: number, pdfY?: number): number {
     const p = this.pages[pageIndex];
     if (!p) return 0;
-    if (pdfY === undefined) return p.el.offsetTop;
+    const top = this.tops[pageIndex] ?? p.el.offsetTop;
+    if (pdfY === undefined) return top;
     const [, y] = p.viewport.convertToViewportPoint(0, pdfY);
-    return p.el.offsetTop + Math.max(0, Math.min(p.el.offsetHeight, y));
+    return top + Math.max(0, Math.min(p.viewport.height, y));
   }
 
   /** Scrolls a PDF rect into view, a third of the way down, and flashes it. */
@@ -584,8 +637,12 @@ export class PDFView {
     }
     if (result.length >= 2) return result;
     const texts: PageText[] = [];
-    for (let i = 0; i < this.pages.length; i++)
+    // Read page by page, letting the screen update in between, and only as
+    // far as a long book's first chapters.
+    for (let i = 0; i < Math.min(this.pages.length, 120); i++) {
       texts.push(await this.pageText(i));
+      await new Promise((r) => setTimeout(r, 0));
+    }
     return segmentPages(texts)
       .filter((b) => b.heading && !b.kind)
       .map((b) => {
@@ -606,8 +663,17 @@ export class PDFView {
 
   currentPage(): number {
     const middle = this.scroller.scrollTop + this.scroller.clientHeight / 3;
-    let current = 0;
-    for (const p of this.pages) if (p.el.offsetTop <= middle) current = p.index;
+    // Binary search over the measured page tops.
+    let lo = 0,
+      hi = this.tops.length - 1,
+      current = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.tops[mid] <= middle) {
+        current = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
+    }
     return current;
   }
 

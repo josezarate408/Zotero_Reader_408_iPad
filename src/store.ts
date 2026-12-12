@@ -139,3 +139,15 @@ export function fromHomeScreen(): boolean {
 export function keepStorage(): void {
   void navigator.storage?.persist?.().catch(() => false);
 }
+
+/**
+ * Whether Zotero's file storage has refused this browser before. If so,
+ * papers go straight to "Open the PDF from Files" instead of waiting for
+ * downloads that will fail.
+ */
+export function storageBlocked(): boolean {
+  return get("storageBlocked") === "1";
+}
+export function setStorageBlocked(blocked: boolean): void {
+  write("storageBlocked", blocked ? "1" : "");
+}

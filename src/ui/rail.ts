@@ -391,14 +391,28 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
     requestAnimationFrame(redraw);
   };
 
-  void view.headings().then((list) => {
-    headings = list.map((x, i) => ({
-      ...x,
-      id: `h${i}`,
-      docY: view.docY(x.pageIndex, x.y),
-    }));
-    redraw();
-  });
+  // Finding sections can read the whole PDF: wait until the first pages are
+  // on screen so opening stays quick.
+  let gone = false;
+  const loadHeadings = () =>
+    void view.headings().then((list) => {
+      if (gone) return;
+      headings = list.map((x, i) => ({
+        ...x,
+        id: `h${i}`,
+        docY: view.docY(x.pageIndex, x.y),
+      }));
+      redraw();
+    });
+  const idle = (
+    window as Window & {
+      requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void;
+    }
+  ).requestIdleCallback?.bind(window);
+  setTimeout(
+    () => (idle ? idle(loadHeadings, { timeout: 2000 }) : loadHeadings()),
+    800,
+  );
   redraw();
 
   return {
@@ -407,6 +421,7 @@ export function createRail(host: HTMLElement, view: PDFView): Rail {
       drawChips();
     },
     destroy() {
+      gone = true;
       closePopover();
       resize.disconnect();
       scroller.removeEventListener("scroll", onScroll);
