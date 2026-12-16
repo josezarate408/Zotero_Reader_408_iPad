@@ -124,3 +124,34 @@ test("the note has the title, typed text and the handwriting image", () => {
     /<img/,
   );
 });
+
+test("the eraser takes out only the part it rubs, leaving both ends", async () => {
+  const { eraseFrom, strokeBox } = await import("../src/shared/ink.ts");
+  const line = {
+    color: "#000",
+    size: 4,
+    points: Array.from({ length: 21 }, (_, i) => [i * 10, 0, 0.5]),
+  };
+  const pieces = eraseFrom(line, 100, 0, 8);
+  assert.equal(pieces.length, 2);
+  assert.ok(pieces[0].points.every(([x]) => x < 100));
+  assert.ok(pieces[1].points.every(([x]) => x > 100));
+  assert.equal(pieces[0].color, "#000");
+  // Far away: the stroke is left as it is.
+  assert.equal(eraseFrom(line, 100, 80, 8), undefined);
+  // Rubbing the very end leaves one piece.
+  assert.equal(eraseFrom(line, 200, 0, 8).length, 1);
+  // A long jump between two points is cut where the eraser crosses it.
+  const jump = {
+    color: "#000",
+    size: 2,
+    points: [
+      [0, 0, 0.5],
+      [5, 0, 0.5],
+      [100, 0, 0.5],
+      [105, 0, 0.5],
+    ],
+  };
+  assert.equal(eraseFrom(jump, 50, 0, 6).length, 2);
+  assert.deepEqual([...strokeBox(line)], [-6, -6, 206, 6]);
+});

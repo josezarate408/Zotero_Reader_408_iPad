@@ -13,9 +13,10 @@ import {
   drawEnd,
   drawSegment,
   drawStroke,
+  eraseFrom,
+  strokeBox,
   hasWriting,
   inkBottom,
-  touches,
   type InkPoint,
   type Stroke,
 } from "../shared/ink";
@@ -28,13 +29,17 @@ import {
 import { ZoteroError } from "../zotero";
 import { penSize, setPenSize } from "../store";
 
-type Change = { add: Stroke } | { removed: { stroke: Stroke; at: number }[] };
+/** A pen stroke added, or the strokes as they were before an erase. */
+type Change = { add: Stroke } | { before: Stroke[] };
 
 const ERASER = 14;
-/** Contacts wider than this (CSS pixels) are a hand, not a fingertip. */
-const PALM = 44;
+/**
+ * Contacts wider than this (CSS pixels) are a hand. iPadOS reports a
+ * fingertip as 30–60 px across, so this is well above that.
+ */
+const PALM = 90;
 /** After the Pencil lifts, the hand still rests this long (ms). */
-const RESTING_MS = 900;
+const RESTING_MS = 600;
 /** Room added below the writing when it gets near the bottom. */
 const MORE = 700;
 
@@ -56,7 +61,9 @@ export function openWritePad(
   // ---- The pad ----
   const status = h("span", { class: "pad-status", role: "status" });
   const canvas = h("canvas", { class: "pad-canvas" });
-  const sheet = h("div", { class: "pad-sheet" }, canvas);
+  // Shows where the eraser is (and how big), so you can rub out just a bit.
+  const ring = h("div", { class: "pad-eraser-ring", hidden: true });
+  const sheet = h("div", { class: "pad-sheet" }, canvas, ring);
   const paper = h("div", { class: "pad-paper" }, sheet);
   const text = h("textarea", {
     class: "pad-text",
@@ -177,6 +184,20 @@ export function openWritePad(
     pen.clearRect(0, 0, canvas.width, canvas.height);
     for (const s of summary.strokes) drawStroke(pen, s, scale);
   };
+  /** Draws again only one area (paper units): fast, even on a full page. */
+  const redrawArea = (x0: number, y0: number, x1: number, y1: number) => {
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    pen.save();
+    pen.beginPath();
+    pen.rect(x0 * scale, y0 * scale, (x1 - x0) * scale, (y1 - y0) * scale);
+    pen.clip();
+    pen.clearRect(x0 * scale, y0 * scale, (x1 - x0) * scale, (y1 - y0) * scale);
+    for (const st of summary.strokes) {
+      const [a, b, c, d] = strokeBox(st);
+      if (c >= x0 && a <= x1 && d >= y0 && b <= y1) drawStroke(pen, st, scale);
+    }
+    pen.restore();
+  };
   const resizer = new ResizeObserver(() => size());
   resizer.observe(sheet);
   size();
@@ -189,7 +210,7 @@ export function openWritePad(
       e.pointerType === "pen" ? e.pressure : 0,
     ];
   };
-  /** A contact this wide is the side of a hand, never a fingertip. */
+  /** A contact this wide is the side of a hand, not a fingertip. */
   const palmSized = (e: PointerEvent) => Math.max(e.width, e.height) > PALM;
   const writes = (e: PointerEvent) =>
     e.pointerType === "pen" ||
@@ -202,18 +223,53 @@ export function openWritePad(
   const writing = () => penDown || Date.now() - penUp < RESTING_MS;
 
   let stroke: Stroke | undefined;
-  let erased: { stroke: Stroke; at: number }[] = [];
   let pointer = -1;
-  const eraseAt = ([x, y]: InkPoint) => {
-    for (let i = summary.strokes.length - 1; i >= 0; i--) {
-      const s = summary.strokes[i];
-      // A bigger pen size makes a bigger eraser too.
-      if (!touches(s, x, y, ERASER * Math.sqrt(penSizeOf(sizeId) / 3.2)))
-        continue;
-      erased.push({ stroke: s, at: i });
-      summary.strokes.splice(i, 1);
+  // ---- The eraser: rubs out only what it passes over ----
+  /** A bigger pen size makes a bigger eraser too. */
+  const eraserRadius = () => ERASER * Math.sqrt(penSizeOf(sizeId) / 3.2);
+  let beforeErase: Stroke[] | undefined;
+  let erasedSome = false;
+  /** Rubs at some points; returns the area to draw again, if any. */
+  const eraseAt = (points: InkPoint[]) => {
+    const r = eraserRadius();
+    let area: number[] | undefined;
+    for (const [x, y] of points) {
+      let hit = false;
+      const next: Stroke[] = [];
+      for (const st of summary.strokes) {
+        const left = eraseFrom(st, x, y, r);
+        if (!left) next.push(st);
+        else {
+          hit = true;
+          next.push(...left);
+        }
+      }
+      if (!hit) continue;
+      summary.strokes = next;
+      erasedSome = true;
+      const m = r + 12;
+      area = area
+        ? [
+            Math.min(area[0], x - m),
+            Math.min(area[1], y - m),
+            Math.max(area[2], x + m),
+            Math.max(area[3], y + m),
+          ]
+        : [x - m, y - m, x + m, y + m];
     }
+    if (area) redrawArea(area[0], area[1], area[2], area[3]);
   };
+  const showRing = (e: PointerEvent) => {
+    if (!erasing || e.pointerType === "touch") return void (ring.hidden = true);
+    const [x, y] = pointAt(e);
+    const d = eraserRadius() * 2 * scale;
+    ring.hidden = false;
+    ring.style.width = ring.style.height = `${d}px`;
+    ring.style.transform = `translate(${x * scale - d / 2}px, ${y * scale - d / 2}px)`;
+  };
+  // The Pencil hovering (newer iPads) or touching shows the eraser's circle.
+  canvas.addEventListener("pointerover", showRing);
+  canvas.addEventListener("pointerleave", () => (ring.hidden = true));
   canvas.addEventListener("pointerdown", (e) => {
     if (!writes(e) || pointer >= 0) return;
     e.preventDefault();
@@ -222,22 +278,22 @@ export function openWritePad(
     canvas.setPointerCapture(e.pointerId);
     const point = pointAt(e);
     if (erasing) {
-      erased = [];
-      eraseAt(point);
-      if (erased.length) redraw();
+      beforeErase = summary.strokes;
+      erasedSome = false;
+      showRing(e);
+      eraseAt([point]);
       return;
     }
     stroke = { color, size: penSizeOf(sizeId), points: [point] };
   });
   canvas.addEventListener("pointermove", (e) => {
+    showRing(e);
     if (e.pointerId !== pointer) return;
     e.preventDefault();
     // All the points the Pencil reported since the last frame: smoother.
     const events = e.getCoalescedEvents?.() ?? [e];
     if (erasing) {
-      const before = erased.length;
-      for (const ev of events.length ? events : [e]) eraseAt(pointAt(ev));
-      if (erased.length !== before) redraw();
+      eraseAt((events.length ? events : [e]).map(pointAt));
       return;
     }
     if (!stroke) return;
@@ -259,17 +315,20 @@ export function openWritePad(
       penUp = Date.now();
     }
     if (erasing) {
-      if (erased.length) {
-        undo.push({ removed: erased });
+      if (erasedSome && beforeErase) {
+        undo.push({ before: beforeErase });
         edited();
       }
-      erased = [];
+      beforeErase = undefined;
+      erasedSome = false;
+      if (e.pointerType !== "pen") ring.hidden = true;
       return;
     }
     if (!stroke) return;
     pen.setTransform(ratio, 0, 0, ratio, 0, 0);
     drawEnd(pen, stroke, scale);
-    summary.strokes.push(stroke);
+    // A new list each time: an undo of an erase keeps its old list intact.
+    summary.strokes = [...summary.strokes, stroke];
     undo.push({ add: stroke });
     stroke = undefined;
     // Near the bottom of the paper: add more.
@@ -283,11 +342,11 @@ export function openWritePad(
   canvas.addEventListener("pointercancel", lift);
   // ---- Your hand on the glass ----
   // While you write, the side of your hand rests on the screen. It must not
-  // scroll the paper (moving the writing under the Pencil), scroll the PDF,
-  // or press a button. So while the Pencil is down, and for a moment after
-  // it lifts (between words), other touches anywhere are ignored, and a
-  // contact as broad as a palm is ignored at any time. A finger on its own,
-  // once you stop writing, scrolls as usual.
+  // scroll the paper (moving the writing under the Pencil) or the PDF. So
+  // while the Pencil is down, and for a moment after it lifts (between
+  // words), touches on the paper and the PDF don't scroll, and a contact as
+  // broad as a palm never does. A finger scrolls as soon as you pause, and
+  // buttons always answer straight away.
   const isStylus = (t: Touch) =>
     (t as Touch & { touchType?: string }).touchType === "stylus";
   const broad = (t: Touch) =>
@@ -300,8 +359,12 @@ export function openWritePad(
       if (e.type === "touchstart") penDown = true;
       return;
     }
+    // Buttons always answer at once; only scrolling is held back.
+    const target = e.target as Element;
+    const onScroller = !!target.closest?.(".pad-paper, .pdf-host");
     const resting =
-      writing() || [...e.touches].some((t) => !isStylus(t) && broad(t));
+      onScroller &&
+      (writing() || [...e.touches].some((t) => !isStylus(t) && broad(t)));
     if (resting) {
       if (e.cancelable) e.preventDefault();
       e.stopPropagation();
@@ -325,27 +388,11 @@ export function openWritePad(
   document.addEventListener("touchmove", guard, listen);
   document.addEventListener("touchend", penLifted, true);
   document.addEventListener("touchcancel", penLifted, true);
-  // A palm that lands while writing makes no clicks either (a Pencil tap,
-  // say on another ink color, still works).
-  let lastDown = "";
-  const noteDown = (e: PointerEvent) => {
-    lastDown = e.pointerType;
-  };
-  const noPalmClick = (e: MouseEvent) => {
-    if (lastDown === "touch" && writing()) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  };
-  document.addEventListener("pointerdown", noteDown, true);
-  document.addEventListener("click", noPalmClick, true);
   const stopGuard = () => {
     document.removeEventListener("touchstart", guard, listen);
     document.removeEventListener("touchmove", guard, listen);
     document.removeEventListener("touchend", penLifted, true);
     document.removeEventListener("touchcancel", penLifted, true);
-    document.removeEventListener("click", noPalmClick, true);
-    document.removeEventListener("pointerdown", noteDown, true);
   };
 
   // ---- Tools ----
@@ -362,6 +409,7 @@ export function openWritePad(
   }
   function setErasing(on: boolean) {
     erasing = on;
+    if (!on) ring.hidden = true;
     eraser.setAttribute("aria-pressed", String(on));
     inkButtons.forEach((b, i) =>
       b.setAttribute(
@@ -381,9 +429,7 @@ export function openWritePad(
     if (!last) return;
     if ("add" in last)
       summary.strokes = summary.strokes.filter((s) => s !== last.add);
-    else
-      for (const { stroke: s, at } of [...last.removed].reverse())
-        summary.strokes.splice(at, 0, s);
+    else summary.strokes = last.before;
     redraw();
     edited();
   }

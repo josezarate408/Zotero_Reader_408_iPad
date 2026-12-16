@@ -268,3 +268,76 @@ export function md5(bytes: Uint8Array): string {
     )
     .join("");
 }
+
+/** A stroke's box in paper units (with its line width), kept per stroke. */
+const boxes = new WeakMap<Stroke, [number, number, number, number]>();
+export function strokeBox(stroke: Stroke): [number, number, number, number] {
+  let box = boxes.get(stroke);
+  if (!box) {
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of stroke.points) {
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x);
+      y1 = Math.max(y1, y);
+    }
+    const pad = stroke.size * 1.5;
+    box = [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+    boxes.set(stroke, box);
+  }
+  return box;
+}
+
+/**
+ * The eraser rubbing at (x, y) with radius r: only the part of the stroke
+ * under it goes, and what is left either side stays as separate strokes.
+ * Undefined when the eraser doesn't touch the stroke.
+ */
+export function eraseFrom(
+  stroke: Stroke,
+  x: number,
+  y: number,
+  r: number,
+): Stroke[] | undefined {
+  const reach = r + stroke.size / 2;
+  const [bx0, by0, bx1, by1] = strokeBox(stroke);
+  if (x < bx0 - reach || x > bx1 + reach || y < by0 - reach || y > by1 + reach)
+    return undefined;
+  const inside = ([px, py]: InkPoint) =>
+    (px - x) ** 2 + (py - y) ** 2 <= reach * reach;
+  /** True when the line from a to b passes under the eraser. */
+  const crosses = (a: InkPoint, b: InkPoint) => {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = dx * dx + dy * dy;
+    const t = len
+      ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / len))
+      : 0;
+    return (a[0] + t * dx - x) ** 2 + (a[1] + t * dy - y) ** 2 <= reach * reach;
+  };
+  const pieces: InkPoint[][] = [];
+  let piece: InkPoint[] = [];
+  let touched = false;
+  stroke.points.forEach((p, i) => {
+    if (inside(p)) {
+      touched = true;
+      if (piece.length) pieces.push(piece);
+      piece = [];
+      return;
+    }
+    const prev = stroke.points[i - 1];
+    if (piece.length && prev && crosses(prev, p)) {
+      // A long jump between two points passes under the eraser: cut it.
+      touched = true;
+      pieces.push(piece);
+      piece = [];
+    }
+    piece.push(p);
+  });
+  if (piece.length) pieces.push(piece);
+  if (!touched) return undefined;
+  // Crumbs of one point would show as specks: drop them.
+  return pieces
+    .filter((pts) => pts.length > 1)
+    .map((points) => ({ color: stroke.color, size: stroke.size, points }));
+}

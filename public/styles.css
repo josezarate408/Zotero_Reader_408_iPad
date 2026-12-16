@@ -1722,3 +1722,30 @@ button.link {
   background: var(--panel);
   box-shadow: 0 0 0 1.5px var(--accent);
 }
+.pad-eraser-ring {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(109, 63, 216, 0.85);
+  background: rgba(109, 63, 216, 0.08);
+  pointer-events: none;
+  will-change: transform;
+}
+.pad-eraser-ring[hidden] {
+  display: none;
+}
+/* Taps answer at once: no double-tap-to-zoom wait, and a visible press. */
+button,
+[role="button"] {
+  touch-action: manipulation;
+}
+button:active:not(:disabled) {
+  filter: brightness(0.92);
+  transform: scale(0.96);
+  transition: none;
+}
+.pad-canvas {
+  /* Its own layer: drawing doesn't repaint the rest of the screen. */
+  will-change: transform;
+}
