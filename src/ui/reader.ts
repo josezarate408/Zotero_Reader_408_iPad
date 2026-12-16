@@ -23,7 +23,19 @@ import {
   textSize,
   keepHeadings,
   keptHeadings,
+  foundChapters,
 } from "../store";
+import {
+  chapterAt,
+  chaptersFrom,
+  hasChapters,
+  isBook,
+  type Chapter,
+} from "../shared/chapters";
+import { summaryTitle } from "../shared/ink";
+import { newSummary, summariesFor, type Summary } from "../summaries";
+import { openWritePad, type Pad } from "./writePad";
+import { summaryCard } from "./summaryCard";
 import {
   children,
   createItem,
@@ -119,6 +131,14 @@ export async function openReader(
   });
   searchButton.innerHTML =
     '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+  // A summary in your own handwriting, on a pad beside the page.
+  const writeButton = button("", () => void openWrite(), {
+    class: "icon-button write-button",
+    "aria-label": "Write a summary",
+    title: "Write a summary",
+  });
+  writeButton.innerHTML =
+    '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3Z M14.5 7.5l3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><path d="M12 20h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="write-label">Write</span>';
   // ⌘F on an iPad keyboard opens the search too.
   const onKey = (e: KeyboardEvent) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
@@ -334,16 +354,15 @@ export async function openReader(
       where,
     ),
     searchButton,
+    writeButton,
     colorButton,
     tabs,
   );
   const readPane = h("div", { class: "pane read-pane" });
   const notesPane = h("div", { class: "pane notes-pane", hidden: true });
   const quizPane = h("div", { class: "pane quiz-pane", hidden: true });
-  root.replaceChildren(
-    top,
-    h("main", { class: "reader" }, readPane, notesPane, quizPane),
-  );
+  const main = h("main", { class: "reader" }, readPane, notesPane, quizPane);
+  root.replaceChildren(top, main);
 
   let current = "read";
   const show = (name: string) => {
@@ -353,7 +372,8 @@ export async function openReader(
     quizPane.hidden = name !== "quiz";
     for (const b of tabs.querySelectorAll("button"))
       b.setAttribute("aria-selected", String(b.dataset.tab === name));
-    if (name === "notes") void renderNotes(notesPane, paper);
+    if (name === "notes")
+      void renderNotes(notesPane, paper, (s) => void startPad(s));
     if (name === "quiz" && !quizPane.childElementCount)
       renderQuiz(quizPane, {
         view,
@@ -372,6 +392,12 @@ export async function openReader(
           view.scrollToPage(pageIndex);
         },
         openSettings,
+        written: async (c) => {
+          const mine = (await summariesFor(paper.attachment.key)).find(
+            (s) => s.chapterStart === c.start,
+          );
+          return mine && summaryCard(mine, (s) => void startPad(s));
+        },
       });
   };
   for (const [name, label] of [
@@ -507,6 +533,8 @@ export async function openReader(
   };
 
   const cleanup = () => {
+    void pad?.close();
+    endChip?.remove();
     flushPageSync();
     closeSearch();
     window.removeEventListener("zotero-synced", onSynced);
@@ -588,10 +616,153 @@ export async function openReader(
     status.textContent = `This file could not be opened as a PDF. ${errorText(error)}`;
     return;
   }
+  // ---- Your summaries, written by hand ----
+  let pad: Pad | undefined;
+  let chapters: Chapter[] | undefined;
+  /** A book's chapters (none for a paper), found once. */
+  const chaptersHere = async (): Promise<Chapter[]> => {
+    if (chapters) return chapters;
+    if (!isBook(view.numPages)) return (chapters = []);
+    const outline = chaptersFrom(await view.headings(), view.numPages);
+    chapters = hasChapters(outline)
+      ? outline
+      : (foundChapters(paper.attachment.key) ?? outline);
+    return chapters;
+  };
+  const paperName = citation || title;
+  const startPad = async (summary: Summary) => {
+    await pad?.close();
+    show("read");
+    endChip?.remove();
+    const where = summary.chapter
+      ? `${summary.chapter} · p. ${summary.pageLabel}`
+      : `${paperName} · p. ${summary.pageLabel}`;
+    pad = openWritePad(main, summary, {
+      where,
+      onClose: () => {
+        pad = undefined;
+        if (current === "notes")
+          void renderNotes(notesPane, paper, (s) => void startPad(s));
+      },
+    });
+  };
+  /** A new summary for where you are now. */
+  const freshSummary = async (pageIndex = view.currentPage()) => {
+    const c = chapterAt(await chaptersHere(), pageIndex);
+    const pageLabel = view.pageLabel(pageIndex);
+    return newSummary({
+      attachmentKey: paper.attachment.key,
+      parentKey: paper.parent?.key,
+      paper: paperName,
+      title: summaryTitle({ chapter: c?.title, pageLabel }),
+      chapter: c?.title,
+      chapterStart: c?.start,
+      pageIndex,
+      pageLabel,
+    });
+  };
+  let writeMenu: HTMLElement | undefined;
+  /**
+   * The Write button: straight to a new page of paper, or, when you already
+   * wrote about this chapter (or this paper), a choice to go on with it.
+   */
+  const openWrite = async () => {
+    if (pad) return void pad.close();
+    writeMenu?.remove();
+    const here = view.currentPage();
+    const c = chapterAt(await chaptersHere(), here);
+    const mine = (await summariesFor(paper.attachment.key)).filter((s) =>
+      c ? s.chapterStart === c.start : true,
+    );
+    if (!mine.length) return void startPad(await freshSummary(here));
+    const menu = h(
+      "div",
+      { class: "write-menu", role: "menu" },
+      button(
+        `＋ New summary at p. ${view.pageLabel(here)}`,
+        async () => {
+          menu.remove();
+          void startPad(await freshSummary(here));
+        },
+        { class: "primary", role: "menuitem" },
+      ),
+      h("b", { class: "menu-head" }, "Or carry on with"),
+      ...mine.slice(0, 4).map((s) =>
+        button(
+          `${s.chapter ?? "Summary"} · p. ${s.pageLabel}`,
+          () => {
+            menu.remove();
+            void startPad(s);
+          },
+          { role: "menuitem", class: "write-menu-item" },
+        ),
+      ),
+    );
+    writeMenu = menu;
+    top.append(menu);
+    const r = writeButton.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 300))}px`;
+    const outside = (e: Event) => {
+      if (
+        menu.contains(e.target as Node) ||
+        writeButton.contains(e.target as Node)
+      )
+        return;
+      menu.remove();
+      document.removeEventListener("pointerdown", outside, true);
+    };
+    document.addEventListener("pointerdown", outside, true);
+  };
+
+  // At the end of a chapter (or of a paper), a small offer to write.
+  let endChip: HTMLElement | undefined;
+  let lastSeen = -1;
+  const offered = new Set<string>();
+  const offerAtEnd = async (page: number) => {
+    const before = lastSeen;
+    lastSeen = page;
+    if (pad || before < 0 || page <= before || !view.numPages) return;
+    const list = await chaptersHere();
+    const c = list.length ? chapterAt(list, page) : undefined;
+    const end = c ? c.end : view.numPages - 1;
+    // Only on reaching the last page, reading forward.
+    if (page !== end || before >= end) return;
+    const id = c ? `c${c.start}` : "paper";
+    if (offered.has(id)) return;
+    offered.add(id);
+    const mine = await summariesFor(paper.attachment.key);
+    if (mine.some((s) => (c ? s.chapterStart === c.start : true))) return;
+    endChip?.remove();
+    const chip = h(
+      "div",
+      { class: "end-chip", role: "status" },
+      h(
+        "span",
+        {},
+        c
+          ? `End of ${c.title}. Sum it up in your own words?`
+          : "End of the paper. Sum it up in your own words?",
+      ),
+      button(
+        "✎ Write",
+        async () => {
+          chip.remove();
+          void startPad(await freshSummary(page));
+        },
+        { class: "primary" },
+      ),
+      button("Not now", () => chip.remove(), { class: "link" }),
+    );
+    endChip = chip;
+    readPane.append(chip);
+    window.setTimeout(() => chip.remove(), 15000);
+  };
+
   const updateWhere = (page: number) => {
     where.textContent = `${citation ? `${citation} · ` : ""}p. ${view.pageLabel(page)} / ${view.numPages}`;
     setLastPage(paper.attachment.key, page);
     queuePageSync(page);
+    void offerAtEnd(page);
   };
   view.onPageChange = updateWhere;
   updateWhere(view.currentPage());

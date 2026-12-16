@@ -2,6 +2,7 @@
 import { h, toast } from "./dom";
 import { zoteroAccount } from "./store";
 import { sendWaitingChanges, waitingChanges } from "./zotero";
+import { sendWaitingSummaries } from "./summaries";
 import { renderLibrary } from "./ui/library";
 import { openReader, type Paper } from "./ui/reader";
 import { renderSettings } from "./ui/settings";
@@ -51,7 +52,23 @@ const showNet = () => {
   chip.textContent = parts.join(" · ");
   chip.classList.toggle("off", off);
 };
+/** Handwritten summaries written offline go once Zotero can be reached. */
+let sendingSummaries = false;
+const sendSummaries = async () => {
+  if (sendingSummaries || !navigator.onLine || !zoteroAccount()) return;
+  sendingSummaries = true;
+  try {
+    const sent = await sendWaitingSummaries();
+    if (sent)
+      toast(
+        `${sent} summar${sent > 1 ? "ies" : "y"} written offline ${sent > 1 ? "were" : "was"} saved to Zotero.`,
+      );
+  } finally {
+    sendingSummaries = false;
+  }
+};
 const send = async () => {
+  void sendSummaries();
   if (!navigator.onLine || !waitingChanges()) return;
   const sent = await sendWaitingChanges();
   if (sent) {

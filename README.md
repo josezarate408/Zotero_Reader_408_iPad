@@ -14,12 +14,24 @@ It is a web app: open it in Safari and add it to your Home Screen. It does not r
 | **Your colors**        | Red = question, green = evidence, yellow = key point, blue = general info, purple = word I looked up, orange = sticky note. Each color's meaning is written under it in the ring. Saved to Zotero right away.                                                                                            |
 | **Explain**            | A card under the passage: _In short_, _What it means_, _Why it matters_.                                                                                                                                                                                                                                 |
 | **Define**             | Highlight a word in purple and its definition appears and is saved on the highlight, as on the Mac.                                                                                                                                                                                                      |
-| **Notes**              | The paper's notes from Zotero, including the plugin's “Notes by section”. View only.                                                                                                                                                                                                                     |
+| **Notes**              | Your handwritten summaries, then the paper's notes from Zotero (including the plugin's “Notes by section”), view only.                                                                                                                                                                                   |
 | **Quiz**               | One question per section of the paper, plus questions on your purple words. Books are quizzed one chapter at a time, with a score for each chapter and a short summary of the chapter (with your highlights in it) before its quiz. Each answer shows why, with the passage and a link to it in the PDF. |
 
 Tap a highlight (finger or Pencil) to explain it again, see its definition or delete it.
 
 With the Pencil, sweep over words to select them; drag it in a margin or between paragraphs to scroll. Both the strip and Pencil selecting can be turned off in **Settings → Reading**. Showing titles by hovering the Pencil needs an iPad with Pencil hover (recent iPad Pro and iPad Air); press and hold works on every iPad.
+
+**Write a summary by hand.** Tap **✎ Write** at the top while reading. A sheet of lined paper opens beside the page (below it when the iPad is upright), so you can look back at the text while you write.
+
+- Write with the Apple Pencil. A finger scrolls the paper. Turn on **✋ Finger writes** if you have no Pencil.
+- Choose black, blue or red ink. The eraser removes a line you touch, and ↶ undoes.
+- More paper is added as you get near the bottom.
+- **Aa Type** has a text box instead. Writing in it with the Pencil turns into typed text (Apple's Scribble).
+- Everything is kept on the iPad as you write. **Done** saves it to Zotero as a note on the paper: “Summary · Chapter 3 (p. 57)”, with your handwriting as a picture and anything you typed. It shows on the Mac like any other note.
+- At the last page of a chapter (or of a paper), a small prompt offers to write a summary. Tap **Not now** to dismiss it.
+- If you already wrote about this chapter, **Write** lets you carry on with that summary or start a new one.
+- Your summaries are at the top of the **Notes** tab, with a preview of the writing; tap one to open it again. A chapter's summary also shows on the “Before the quiz” page.
+- Without internet, the summary is kept on the iPad and sent to Zotero when you're back online.
 
 **Search.** The magnifier (or ⌘F on a keyboard) finds a word or phrase in the whole PDF; matches are marked on the pages, with ‹ › to move between them.
 

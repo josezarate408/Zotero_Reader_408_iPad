@@ -75,6 +75,8 @@ async function request(
   options: {
     method?: string;
     body?: unknown;
+    /** A body sent as it is (a form), instead of as JSON. */
+    raw?: string;
     headers?: Record<string, string>;
     key?: string;
   } = {},
@@ -94,7 +96,8 @@ async function request(
         ...options.headers,
       },
       body:
-        options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        options.raw ??
+        (options.body !== undefined ? JSON.stringify(options.body) : undefined),
     });
   } catch {
     // Offline: what Zotero answered last time, kept on this iPad.
@@ -538,4 +541,110 @@ export async function sendWaitingChanges(): Promise<number> {
       );
   }
   return sent;
+}
+
+// ---- Handwritten summaries ----
+//
+// A summary is a note under the paper; its handwriting is a picture kept
+// with the note, the way Zotero keeps images pasted into notes (an
+// "embedded image" attachment whose parent is the note). These are sent
+// straight away; summaries.ts keeps them on the iPad and retries.
+
+/** Creates a note (under the paper when it has one). */
+export function createNote(
+  parentKey: string | undefined,
+  html: string,
+): Promise<Item> {
+  return postItem({
+    itemType: "note",
+    ...(parentKey ? { parentItem: parentKey } : {}),
+    note: html,
+    tags: [],
+    relations: {},
+  } as Partial<ItemData>);
+}
+
+/** Replaces a note's text; returns its new version. */
+export function updateNote(
+  key: string,
+  version: number,
+  html: string,
+): Promise<number> {
+  return withLatest(key, version, (v) => patchItem(key, v, { note: html }));
+}
+
+/** Deletes an item now (an old handwriting picture); gone already is fine. */
+export async function deleteNow(key: string): Promise<void> {
+  const version = await currentVersion(key);
+  if (version !== undefined) await removeItem(key, version);
+}
+
+/**
+ * Uploads a PNG as a picture belonging to a note, the way Zotero stores
+ * files: describe it, send the bytes to Zotero's storage, then confirm.
+ * Returns the picture's key, for the note's <img data-attachment-key>.
+ */
+export async function uploadNoteImage(
+  noteKey: string,
+  png: Uint8Array,
+  md5: string,
+): Promise<string> {
+  const image = await postItem({
+    itemType: "attachment",
+    parentItem: noteKey,
+    linkMode: "embedded_image",
+    contentType: "image/png",
+  });
+  const path = `${user()}/items/${image.key}/file`;
+  const form = {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "If-None-Match": "*",
+  };
+  const ask = await request(path, {
+    method: "POST",
+    raw: new URLSearchParams({
+      md5,
+      filename: "image.png",
+      filesize: String(png.length),
+      mtime: String(Date.now()),
+    }).toString(),
+    headers: form,
+  });
+  const info = (await ask.json()) as {
+    exists?: number;
+    url?: string;
+    contentType?: string;
+    prefix?: string;
+    suffix?: string;
+    uploadKey?: string;
+  };
+  if (!info.exists) {
+    if (!info.url || !info.uploadKey)
+      throw new ZoteroError("Zotero did not accept the handwriting picture.");
+    let sent: Response;
+    try {
+      sent = await fetch(info.url, {
+        method: "POST",
+        headers: { "Content-Type": info.contentType ?? "" },
+        body: new Blob([info.prefix ?? "", png, info.suffix ?? ""]),
+      });
+    } catch {
+      throw new ZoteroError(
+        "Could not reach Zotero's file storage. Check your internet connection.",
+        undefined,
+        true,
+      );
+    }
+    if (!sent.ok)
+      throw new ZoteroError(
+        `Zotero's file storage refused the handwriting picture (${sent.status}). Your Zotero storage may be full.`,
+        sent.status,
+      );
+    await request(path, {
+      method: "POST",
+      raw: new URLSearchParams({ upload: info.uploadKey }).toString(),
+      headers: form,
+    });
+  }
+  return image.key;
 }

@@ -58,6 +58,8 @@ type Options = {
   colorName: (color: string) => string;
   goTo: (pageIndex: number) => void;
   openSettings: () => void;
+  /** Your handwritten summary of a chapter, if you wrote one. */
+  written?: (c: Chapter) => Promise<HTMLElement | undefined>;
 };
 
 export function renderQuiz(pane: HTMLElement, options: Options): void {
@@ -447,6 +449,11 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
             : null,
         )
       : null;
+    const yourSummary = h("div", { class: "your-summary" });
+    void options.written?.(c).then((card) => {
+      if (card && !signal.aborted)
+        yourSummary.replaceChildren(h("h3", {}, "Your own summary"), card);
+    });
     pane.replaceChildren(
       ...nodes(
         backToChapters(),
@@ -455,6 +462,7 @@ export function renderQuiz(pane: HTMLElement, options: Options): void {
           { class: "quiz-start chapter-preview" },
           h("p", { class: "progress" }, "Before the quiz"),
           h("h2", {}, c.title),
+          yourSummary,
           summaryBox,
           yours,
           h(

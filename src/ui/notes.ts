@@ -4,7 +4,9 @@
  */
 import { errorText, h } from "../dom";
 import { children, type Item } from "../zotero";
+import { summariesFor, type Summary } from "../summaries";
 import type { Paper } from "./reader";
+import { summaryCard } from "./summaryCard";
 
 const ALLOWED = new Set([
   "P",
@@ -92,14 +94,27 @@ const noteTitle = (html: string) =>
 export async function renderNotes(
   pane: HTMLElement,
   paper: Paper,
+  openSummary?: (s: Summary) => void,
 ): Promise<void> {
   pane.replaceChildren(
     h("p", { class: "loading", role: "status" }, "Loading notes…"),
   );
+  // Your handwritten summaries first, from this iPad (with the writing).
+  const written = await summariesFor(paper.attachment.key);
+  const yours = written.length
+    ? h(
+        "section",
+        { class: "your-summaries" },
+        h("h3", {}, `Your summaries (${written.length})`),
+        ...written.map((s) => summaryCard(s, (x) => openSummary?.(x))),
+      )
+    : null;
+  const theirNotes = new Set(written.map((s) => s.noteKey).filter(Boolean));
   try {
     const owner = paper.parent ?? paper.attachment;
     const notes = (await children(owner.key)).filter(
-      (i: Item) => i.data.itemType === "note" && i.data.note,
+      (i: Item) =>
+        i.data.itemType === "note" && i.data.note && !theirNotes.has(i.key),
     );
     notes.sort((a, b) => {
       const sa = /^Notes by section/i.test(noteTitle(a.data.note!)) ? 0 : 1;
@@ -111,6 +126,7 @@ export async function renderNotes(
     });
     if (!notes.length) {
       pane.replaceChildren(
+        ...(yours ? [yours] : []),
         h(
           "p",
           { class: "empty" },
@@ -120,6 +136,7 @@ export async function renderNotes(
       return;
     }
     pane.replaceChildren(
+      ...(yours ? [yours] : []),
       h(
         "p",
         { class: "hint" },
@@ -130,6 +147,9 @@ export async function renderNotes(
       ),
     );
   } catch (error) {
-    pane.replaceChildren(h("p", { class: "error" }, errorText(error)));
+    pane.replaceChildren(
+      ...(yours ? [yours] : []),
+      h("p", { class: "error" }, errorText(error)),
+    );
   }
 }

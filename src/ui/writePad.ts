@@ -1,0 +1,377 @@
+/**
+ * The writing pad: a sheet of lined paper beside the PDF (below it when the
+ * iPad is upright) for a summary in your own handwriting. The Apple Pencil
+ * writes, a finger scrolls the paper (unless "Finger writes" is on), and
+ * everything is kept on the iPad as you go. Done sends it to Zotero.
+ */
+import { button, h, toast } from "../dom";
+import {
+  INK_COLORS,
+  PAPER_WIDTH,
+  drawEnd,
+  drawSegment,
+  drawStroke,
+  hasWriting,
+  inkBottom,
+  touches,
+  type InkPoint,
+  type Stroke,
+} from "../shared/ink";
+import {
+  keepSummaryInk,
+  removeSummary,
+  sendSummary,
+  type Summary,
+} from "../summaries";
+import { ZoteroError } from "../zotero";
+
+type Change = { add: Stroke } | { removed: { stroke: Stroke; at: number }[] };
+
+const PEN_SIZE = 3.2;
+const ERASER = 14;
+/** Room added below the writing when it gets near the bottom. */
+const MORE = 700;
+
+let fingerWrites = false;
+
+export type Pad = { close: () => Promise<void>; summary: () => Summary };
+
+export function openWritePad(
+  host: HTMLElement,
+  start: Summary,
+  options: { where: string; onClose: (saved: Summary | undefined) => void },
+): Pad {
+  let summary: Summary = { ...start, strokes: [...start.strokes] };
+  let color: string = INK_COLORS[0].color;
+  let erasing = false;
+  const undo: Change[] = [];
+
+  // ---- The pad ----
+  const status = h("span", { class: "pad-status", role: "status" });
+  const canvas = h("canvas", { class: "pad-canvas" });
+  const sheet = h("div", { class: "pad-sheet" }, canvas);
+  const paper = h("div", { class: "pad-paper" }, sheet);
+  const text = h("textarea", {
+    class: "pad-text",
+    placeholder:
+      "Type here, or write in this box with your Pencil: iPad turns handwriting into typed text.",
+    "aria-label": "Typed summary",
+  });
+  text.value = summary.text;
+
+  const inkButtons = INK_COLORS.map((c) => {
+    const b = button("", () => pick(c.color), {
+      class: "pad-ink",
+      "aria-label": `${c.label} ink`,
+      title: c.label,
+    });
+    b.style.setProperty("--ink", c.color);
+    return b;
+  });
+  const eraser = button("", () => setErasing(!erasing), {
+    class: "pad-eraser",
+    "aria-label": "Eraser",
+    title: "Eraser: touch a line to remove it",
+  });
+  eraser.innerHTML =
+    '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21H7Z M22 21H7 M5 11l9 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+  const undoButton = button("↶", () => undoLast(), {
+    class: "pad-undo",
+    "aria-label": "Undo",
+    title: "Undo",
+  });
+  const finger = button("", () => setFinger(!fingerWrites), {
+    class: "pad-finger",
+    title: "Let a finger write too (then two fingers scroll)",
+  });
+  const writeTab = button("✎ Write", () => mode("write"), {
+    role: "tab",
+    "data-mode": "write",
+  });
+  const typeTab = button("Aa Type", () => mode("type"), {
+    role: "tab",
+    "data-mode": "type",
+  });
+  const inkTools = h(
+    "div",
+    { class: "pad-ink-tools" },
+    ...inkButtons,
+    eraser,
+    undoButton,
+    finger,
+  );
+  const done = button("Done", () => void close(), { class: "primary" });
+  const remove = button("Delete", () => void deleteIt(), {
+    class: "link pad-delete",
+  });
+  const pad = h(
+    "aside",
+    { class: "write-pad", "aria-label": "Your summary" },
+    h(
+      "header",
+      { class: "pad-top" },
+      h(
+        "div",
+        { class: "pad-title" },
+        h("b", {}, "Your summary"),
+        h("small", {}, options.where),
+      ),
+      h("div", { class: "pad-tabs", role: "tablist" }, writeTab, typeTab),
+      done,
+    ),
+    inkTools,
+    paper,
+    text,
+    h("footer", { class: "pad-foot" }, status, remove),
+  );
+  host.classList.add("writing");
+  host.append(pad);
+  // The PDF beside it is now narrower: let it fit its pages again.
+  window.dispatchEvent(new Event("resize"));
+
+  // ---- Drawing ----
+  const pen = canvas.getContext("2d")!;
+  let scale = 1;
+  let ratio = 1;
+  const size = () => {
+    const width = sheet.clientWidth || 300;
+    scale = width / PAPER_WIDTH;
+    ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const height = summary.height * scale;
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    sheet.style.height = `${height}px`;
+    // The lines on the paper follow the same scale as the ink.
+    sheet.style.setProperty("--line-gap", `${56 * scale}px`);
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    redraw();
+  };
+  const redraw = () => {
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    pen.clearRect(0, 0, canvas.width, canvas.height);
+    for (const s of summary.strokes) drawStroke(pen, s, scale);
+  };
+  const resizer = new ResizeObserver(() => size());
+  resizer.observe(sheet);
+  size();
+
+  const pointAt = (e: PointerEvent): InkPoint => {
+    const box = canvas.getBoundingClientRect();
+    return [
+      (e.clientX - box.left) / scale,
+      (e.clientY - box.top) / scale,
+      e.pointerType === "pen" ? e.pressure : 0,
+    ];
+  };
+  const writes = (e: PointerEvent) =>
+    e.pointerType === "pen" ||
+    e.pointerType === "mouse" ||
+    (fingerWrites && e.pointerType === "touch");
+
+  let stroke: Stroke | undefined;
+  let erased: { stroke: Stroke; at: number }[] = [];
+  let pointer = -1;
+  const eraseAt = ([x, y]: InkPoint) => {
+    for (let i = summary.strokes.length - 1; i >= 0; i--) {
+      const s = summary.strokes[i];
+      if (!touches(s, x, y, ERASER)) continue;
+      erased.push({ stroke: s, at: i });
+      summary.strokes.splice(i, 1);
+    }
+  };
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!writes(e) || pointer >= 0) return;
+    e.preventDefault();
+    pointer = e.pointerId;
+    canvas.setPointerCapture(e.pointerId);
+    const point = pointAt(e);
+    if (erasing) {
+      erased = [];
+      eraseAt(point);
+      if (erased.length) redraw();
+      return;
+    }
+    stroke = { color, size: PEN_SIZE, points: [point] };
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== pointer) return;
+    e.preventDefault();
+    // All the points the Pencil reported since the last frame: smoother.
+    const events = e.getCoalescedEvents?.() ?? [e];
+    if (erasing) {
+      const before = erased.length;
+      for (const ev of events.length ? events : [e]) eraseAt(pointAt(ev));
+      if (erased.length !== before) redraw();
+      return;
+    }
+    if (!stroke) return;
+    for (const ev of events.length ? events : [e]) {
+      const p = pointAt(ev);
+      const [lx, ly] = stroke.points[stroke.points.length - 1];
+      // Skip points too close together: less to store, same line.
+      if (Math.hypot(p[0] - lx, p[1] - ly) < 1.2) continue;
+      stroke.points.push(p);
+      pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+      drawSegment(pen, stroke, stroke.points.length - 1, scale);
+    }
+  });
+  const lift = (e: PointerEvent) => {
+    if (e.pointerId !== pointer) return;
+    pointer = -1;
+    if (erasing) {
+      if (erased.length) {
+        undo.push({ removed: erased });
+        edited();
+      }
+      erased = [];
+      return;
+    }
+    if (!stroke) return;
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    drawEnd(pen, stroke, scale);
+    summary.strokes.push(stroke);
+    undo.push({ add: stroke });
+    stroke = undefined;
+    // Near the bottom of the paper: add more.
+    if (inkBottom(summary.strokes) > summary.height - 260) {
+      summary.height += MORE;
+      size();
+    }
+    edited();
+  };
+  canvas.addEventListener("pointerup", lift);
+  canvas.addEventListener("pointercancel", lift);
+  // iPadOS marks Pencil touches as "stylus": stop only those from
+  // scrolling the paper, so a finger still scrolls.
+  const stopPencilScroll = (e: TouchEvent) => {
+    const stylus = [...e.changedTouches].some(
+      (t) => (t as Touch & { touchType?: string }).touchType === "stylus",
+    );
+    if (stylus || (fingerWrites && e.touches.length === 1)) e.preventDefault();
+  };
+  canvas.addEventListener("touchstart", stopPencilScroll, { passive: false });
+  canvas.addEventListener("touchmove", stopPencilScroll, { passive: false });
+
+  // ---- Tools ----
+  function pick(c: string) {
+    color = c;
+    setErasing(false);
+  }
+  function setErasing(on: boolean) {
+    erasing = on;
+    eraser.setAttribute("aria-pressed", String(on));
+    inkButtons.forEach((b, i) =>
+      b.setAttribute(
+        "aria-pressed",
+        String(!on && INK_COLORS[i].color === color),
+      ),
+    );
+  }
+  function setFinger(on: boolean) {
+    fingerWrites = on;
+    finger.textContent = on ? "✋ Finger writes" : "✋ Finger scrolls";
+    finger.setAttribute("aria-pressed", String(on));
+    paper.classList.toggle("finger-writes", on);
+  }
+  function undoLast() {
+    const last = undo.pop();
+    if (!last) return;
+    if ("add" in last)
+      summary.strokes = summary.strokes.filter((s) => s !== last.add);
+    else
+      for (const { stroke: s, at } of [...last.removed].reverse())
+        summary.strokes.splice(at, 0, s);
+    redraw();
+    edited();
+  }
+  function mode(name: "write" | "type") {
+    pad.dataset.mode = name;
+    for (const t of [writeTab, typeTab])
+      t.setAttribute("aria-selected", String(t.dataset.mode === name));
+    if (name === "type") text.focus();
+  }
+  setErasing(false);
+  setFinger(fingerWrites);
+  mode(start.strokes.length || !start.text ? "write" : "type");
+
+  // ---- Keeping it ----
+  let timer: number | undefined;
+  let saving = Promise.resolve();
+  const keep = () => {
+    window.clearTimeout(timer);
+    timer = undefined;
+    summary = { ...summary, text: text.value, updated: Date.now() };
+    const copy = summary;
+    saving = saving
+      .then(() => keepSummaryInk(copy))
+      .then(() => {
+        status.textContent = "Kept on this iPad";
+      })
+      .catch(() => {
+        status.textContent = "Could not keep it on this iPad";
+      });
+    return saving;
+  };
+  function edited() {
+    status.textContent = "…";
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => void keep(), 700);
+  }
+  text.addEventListener("input", edited);
+  status.textContent = start.noteKey ? "In Zotero" : "";
+
+  let closed = false;
+  const shut = () => {
+    closed = true;
+    resizer.disconnect();
+    pad.remove();
+    host.classList.remove("writing");
+    window.dispatchEvent(new Event("resize"));
+  };
+  async function close() {
+    if (closed) return;
+    if (timer !== undefined || text.value !== summary.text) await keep();
+    await saving;
+    shut();
+    if (!hasWriting(summary)) {
+      // Nothing written: leave nothing behind.
+      if (!start.noteKey) await removeSummary(summary).catch(() => undefined);
+      options.onClose(undefined);
+      return;
+    }
+    options.onClose(summary);
+    if (summary.sent === summary.updated) return;
+    toast("Saving your summary to Zotero…");
+    try {
+      const sent = await sendSummary(summary);
+      options.onClose(sent);
+      toast("Your summary is saved to Zotero, as a note on this paper.");
+    } catch (error) {
+      toast(
+        error instanceof ZoteroError && error.offline
+          ? "No internet: your summary is kept on this iPad and goes to Zotero when you're back online."
+          : `Kept on this iPad, but Zotero didn't take it: ${(error as Error)?.message ?? error}`,
+      );
+    }
+  }
+  async function deleteIt() {
+    if (
+      hasWriting(summary) &&
+      !confirm(
+        summary.noteKey
+          ? "Delete this summary here and its note in Zotero?"
+          : "Delete this summary?",
+      )
+    )
+      return;
+    window.clearTimeout(timer);
+    timer = undefined;
+    await saving;
+    shut();
+    await removeSummary(summary).catch(() => undefined);
+    options.onClose(undefined);
+  }
+
+  return { close, summary: () => summary };
+}
