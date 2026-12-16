@@ -42,6 +42,8 @@ const PALM = 90;
 const RESTING_MS = 600;
 /** Room added below the writing when it gets near the bottom. */
 const MORE = 700;
+/** After the Pencil rests this long on the last lines, the paper moves up. */
+const FOLLOW_MS = 1100;
 
 let fingerWrites = false;
 
@@ -64,7 +66,12 @@ export function openWritePad(
   // Shows where the eraser is (and how big), so you can rub out just a bit.
   const ring = h("div", { class: "pad-eraser-ring", hidden: true });
   const sheet = h("div", { class: "pad-sheet" }, canvas, ring);
-  const paper = h("div", { class: "pad-paper" }, sheet);
+  const morePaper = h(
+    "button",
+    { type: "button", class: "pad-more" },
+    "＋ More paper",
+  );
+  const paper = h("div", { class: "pad-paper" }, sheet, morePaper);
   const text = h("textarea", {
     class: "pad-text",
     placeholder:
@@ -198,9 +205,44 @@ export function openWritePad(
     }
     pen.restore();
   };
+  // ---- Endless paper ----
+  /** Paper units that fill the visible part of the pad. */
+  const viewUnits = () => (paper.clientHeight || 400) / (scale || 1);
+  /** Keeps at least a full view of empty lines below the writing. */
+  const roomBelow = () => {
+    const want = inkBottom(summary.strokes) + Math.max(viewUnits(), 260) + 56;
+    if (summary.height >= want) return false;
+    summary.height = Math.ceil((want + MORE) / 56) * 56;
+    size();
+    return true;
+  };
+  let follow = 0;
+  /** When you pause on the last lines you can see, the paper moves up
+   * so the next lines are under your Pencil (as on a pad of paper). */
+  const followLater = () => {
+    window.clearTimeout(follow);
+    follow = window.setTimeout(() => {
+      if (penDown || pointer >= 0 || closed) return;
+      const bottomInView =
+        (inkBottom(summary.strokes) * scale - paper.scrollTop) /
+        paper.clientHeight;
+      if (bottomInView > 0.72 && bottomInView < 1.1) {
+        roomBelow();
+        paper.scrollBy({ top: paper.clientHeight * 0.5, behavior: "smooth" });
+      }
+    }, FOLLOW_MS);
+  };
+  morePaper.addEventListener("click", () => {
+    summary.height += MORE;
+    size();
+    paper.scrollBy({ top: paper.clientHeight * 0.7, behavior: "smooth" });
+    edited();
+  });
   const resizer = new ResizeObserver(() => size());
   resizer.observe(sheet);
   size();
+  // Once the pad is laid out: blank lines below what you wrote before.
+  requestAnimationFrame(() => roomBelow());
 
   const pointAt = (e: PointerEvent): InkPoint => {
     const box = canvas.getBoundingClientRect();
@@ -275,6 +317,7 @@ export function openWritePad(
     e.preventDefault();
     pointer = e.pointerId;
     if (e.pointerType !== "touch") penDown = true;
+    window.clearTimeout(follow);
     canvas.setPointerCapture(e.pointerId);
     const point = pointAt(e);
     if (erasing) {
@@ -332,10 +375,8 @@ export function openWritePad(
     undo.push({ add: stroke });
     stroke = undefined;
     // Near the bottom of the paper: add more.
-    if (inkBottom(summary.strokes) > summary.height - 260) {
-      summary.height += MORE;
-      size();
-    }
+    roomBelow();
+    followLater();
     edited();
   };
   canvas.addEventListener("pointerup", lift);
@@ -473,6 +514,7 @@ export function openWritePad(
   let closed = false;
   const shut = () => {
     closed = true;
+    window.clearTimeout(follow);
     stopGuard();
     resizer.disconnect();
     pad.remove();

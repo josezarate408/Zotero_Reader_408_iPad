@@ -1749,3 +1749,14 @@ button:active:not(:disabled) {
   /* Its own layer: drawing doesn't repaint the rest of the screen. */
   will-change: transform;
 }
+.pad-more {
+  display: block;
+  margin: 12px auto 4px;
+  padding: 10px 18px;
+  border: 1px dashed var(--line, #c9c3b4);
+  border-radius: 999px;
+  background: #fffdf8;
+  color: #5a5348;
+  font: inherit;
+  font-size: 15px;
+}
