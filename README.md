@@ -23,7 +23,7 @@ With the Pencil, sweep over words to select them; drag it in a margin or between
 
 **Write a summary by hand.** Tap **✎ Write** at the top while reading. A sheet of lined paper opens beside the page (below it when the iPad is upright), so you can look back at the text while you write.
 
-- Write with the Apple Pencil. A finger scrolls the paper. Turn on **✋ Finger writes** if you have no Pencil.
+- Write with the Apple Pencil, resting your hand on the screen as on paper. While you write, and for a moment after the Pencil lifts, other touches are ignored: your hand doesn't scroll the paper or the PDF, or press a button. A contact as broad as a palm is always ignored while the pad is open. A finger scrolls the paper once you stop writing. Turn on **✋ Finger writes** if you have no Pencil.
 - Choose black, blue or red ink. The eraser removes a line you touch, and ↶ undoes.
 - More paper is added as you get near the bottom.
 - **Aa Type** has a text box instead. Writing in it with the Pencil turns into typed text (Apple's Scribble).

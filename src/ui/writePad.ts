@@ -29,6 +29,10 @@ type Change = { add: Stroke } | { removed: { stroke: Stroke; at: number }[] };
 
 const PEN_SIZE = 3.2;
 const ERASER = 14;
+/** Contacts wider than this (CSS pixels) are a hand, not a fingertip. */
+const PALM = 44;
+/** After the Pencil lifts, the hand still rests this long (ms). */
+const RESTING_MS = 900;
 /** Room added below the writing when it gets near the bottom. */
 const MORE = 700;
 
@@ -164,10 +168,17 @@ export function openWritePad(
       e.pointerType === "pen" ? e.pressure : 0,
     ];
   };
+  /** A contact this wide is the side of a hand, never a fingertip. */
+  const palmSized = (e: PointerEvent) => Math.max(e.width, e.height) > PALM;
   const writes = (e: PointerEvent) =>
     e.pointerType === "pen" ||
     e.pointerType === "mouse" ||
-    (fingerWrites && e.pointerType === "touch");
+    (fingerWrites && e.pointerType === "touch" && !palmSized(e) && !writing());
+
+  let penDown = false;
+  let penUp = 0;
+  /** Writing now, or paused between words. */
+  const writing = () => penDown || Date.now() - penUp < RESTING_MS;
 
   let stroke: Stroke | undefined;
   let erased: { stroke: Stroke; at: number }[] = [];
@@ -184,6 +195,7 @@ export function openWritePad(
     if (!writes(e) || pointer >= 0) return;
     e.preventDefault();
     pointer = e.pointerId;
+    if (e.pointerType !== "touch") penDown = true;
     canvas.setPointerCapture(e.pointerId);
     const point = pointAt(e);
     if (erasing) {
@@ -219,6 +231,10 @@ export function openWritePad(
   const lift = (e: PointerEvent) => {
     if (e.pointerId !== pointer) return;
     pointer = -1;
+    if (penDown) {
+      penDown = false;
+      penUp = Date.now();
+    }
     if (erasing) {
       if (erased.length) {
         undo.push({ removed: erased });
@@ -242,16 +258,72 @@ export function openWritePad(
   };
   canvas.addEventListener("pointerup", lift);
   canvas.addEventListener("pointercancel", lift);
-  // iPadOS marks Pencil touches as "stylus": stop only those from
-  // scrolling the paper, so a finger still scrolls.
-  const stopPencilScroll = (e: TouchEvent) => {
-    const stylus = [...e.changedTouches].some(
-      (t) => (t as Touch & { touchType?: string }).touchType === "stylus",
-    );
-    if (stylus || (fingerWrites && e.touches.length === 1)) e.preventDefault();
+  // ---- Your hand on the glass ----
+  // While you write, the side of your hand rests on the screen. It must not
+  // scroll the paper (moving the writing under the Pencil), scroll the PDF,
+  // or press a button. So while the Pencil is down, and for a moment after
+  // it lifts (between words), other touches anywhere are ignored, and a
+  // contact as broad as a palm is ignored at any time. A finger on its own,
+  // once you stop writing, scrolls as usual.
+  const isStylus = (t: Touch) =>
+    (t as Touch & { touchType?: string }).touchType === "stylus";
+  const broad = (t: Touch) =>
+    Math.max(t.radiusX || 0, t.radiusY || 0) * 2 > PALM;
+  const guard = (e: TouchEvent) => {
+    const changed = [...e.changedTouches];
+    if (changed.some(isStylus)) {
+      // The Pencil on the paper writes; elsewhere it taps as usual.
+      if (canvas.contains(e.target as Node) && e.cancelable) e.preventDefault();
+      if (e.type === "touchstart") penDown = true;
+      return;
+    }
+    const resting =
+      writing() || [...e.touches].some((t) => !isStylus(t) && broad(t));
+    if (resting) {
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (
+      fingerWrites &&
+      canvas.contains(e.target as Node) &&
+      e.touches.length === 1
+    )
+      if (e.cancelable) e.preventDefault();
   };
-  canvas.addEventListener("touchstart", stopPencilScroll, { passive: false });
-  canvas.addEventListener("touchmove", stopPencilScroll, { passive: false });
+  const penLifted = (e: TouchEvent) => {
+    if ([...e.changedTouches].some(isStylus) && penDown) {
+      penDown = false;
+      penUp = Date.now();
+    }
+  };
+  const listen = { passive: false, capture: true } as const;
+  document.addEventListener("touchstart", guard, listen);
+  document.addEventListener("touchmove", guard, listen);
+  document.addEventListener("touchend", penLifted, true);
+  document.addEventListener("touchcancel", penLifted, true);
+  // A palm that lands while writing makes no clicks either (a Pencil tap,
+  // say on another ink color, still works).
+  let lastDown = "";
+  const noteDown = (e: PointerEvent) => {
+    lastDown = e.pointerType;
+  };
+  const noPalmClick = (e: MouseEvent) => {
+    if (lastDown === "touch" && writing()) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  document.addEventListener("pointerdown", noteDown, true);
+  document.addEventListener("click", noPalmClick, true);
+  const stopGuard = () => {
+    document.removeEventListener("touchstart", guard, listen);
+    document.removeEventListener("touchmove", guard, listen);
+    document.removeEventListener("touchend", penLifted, true);
+    document.removeEventListener("touchcancel", penLifted, true);
+    document.removeEventListener("click", noPalmClick, true);
+    document.removeEventListener("pointerdown", noteDown, true);
+  };
 
   // ---- Tools ----
   function pick(c: string) {
@@ -324,6 +396,7 @@ export function openWritePad(
   let closed = false;
   const shut = () => {
     closed = true;
+    stopGuard();
     resizer.disconnect();
     pad.remove();
     host.classList.remove("writing");
