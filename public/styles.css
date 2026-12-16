@@ -1760,3 +1760,20 @@ button:active:not(:disabled) {
   font: inherit;
   font-size: 15px;
 }
+.pad-top {
+  flex-wrap: wrap;
+}
+.pad-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.pad-save {
+  min-width: 92px;
+  font-weight: 600;
+}
+.pad-save.saved {
+  color: #2e7d32;
+  border-color: #a5d6a7;
+  background: #f1f8f1;
+}

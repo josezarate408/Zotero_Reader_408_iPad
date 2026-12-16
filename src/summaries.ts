@@ -268,8 +268,16 @@ async function send(summary: Summary): Promise<Summary> {
     return merged;
   } catch (error) {
     const offline = error instanceof ZoteroError && error.offline;
+    // Keep the newest writing, and the note it already has in Zotero.
+    const latest = await summariesFor(s.attachmentKey)
+      .then((all) => all.find((x) => x.id === s.id))
+      .catch(() => undefined);
     const kept = {
-      ...s,
+      ...(latest ?? s),
+      noteKey: s.noteKey,
+      noteVersion: s.noteVersion,
+      imageKey: s.imageKey,
+      imageInk: s.imageInk,
       problem: offline ? undefined : String((error as Error)?.message ?? error),
     };
     await keepSummaryInk(kept).catch(() => undefined);

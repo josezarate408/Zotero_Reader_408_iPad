@@ -27,11 +27,11 @@ With the Pencil, sweep over words to select them; drag it in a margin or between
 - Choose black, blue or red ink, and a pen size: fine, medium, bold or marker. The size is remembered, and the eraser gets bigger with it. With the eraser on, rub out just the part you want with the Pencil, like a real eraser: the rest of the line stays. A circle under the Pencil shows how much it rubs out. ↶ undoes. The paper never runs out: there is always at least a screenful of empty lines below your writing, and when you pause on the last lines you can see, the paper moves up so the next lines are under your Pencil. Scroll down with a finger any time, or tap **＋ More paper** at the bottom.
 - More paper is added as you get near the bottom.
 - **Aa Type** has a text box instead. Writing in it with the Pencil turns into typed text (Apple's Scribble).
-- Everything is kept on the iPad as you write. **Done** saves it to Zotero as a note on the paper: “Summary · Chapter 3 (p. 57)”, with your handwriting as a picture and anything you typed. It shows on the Mac like any other note.
+- Everything is kept on the iPad as you write. **Save** sends it to Zotero and lets you keep writing (it turns green, “Saved ✓”, until you write more); **Save & close** saves and closes the pad. It goes to Zotero as one note on the paper, updated each time you save: “Summary · Chapter 3 (p. 57)”, with your handwriting as a picture and anything you typed. It shows on the Mac like any other note.
 - At the last page of a chapter (or of a paper), a small prompt offers to write a summary. Tap **Not now** to dismiss it.
 - If you already wrote about this chapter, **Write** lets you carry on with that summary or start a new one.
 - Your summaries are at the top of the **Notes** tab, with a preview of the writing; tap one to open it again. A chapter's summary also shows on the “Before the quiz” page.
-- The pad works without internet: once the app has been opened online, you can open a paper, write and press Done offline. The summary is kept on the iPad (even if you close the app) and sent to Zotero by itself when you're back online.
+- The pad works without internet: once the app has been opened online, you can open a paper, write and press Save offline. The summary is kept on the iPad (even if you close the app) and sent to Zotero by itself when you're back online.
 
 **Search.** The magnifier (or ⌘F on a keyboard) finds a word or phrase in the whole PDF; matches are marked on the pages, with ‹ › to move between them.
 

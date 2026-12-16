@@ -139,7 +139,10 @@ export function openWritePad(
     undoButton,
     finger,
   );
-  const done = button("Done", () => void close(), { class: "primary" });
+  const done = button("Save & close", () => void close(), {
+    class: "primary",
+  });
+  const save = button("Save", () => void saveNow(), { class: "pad-save" });
   const remove = button("Delete", () => void deleteIt(), {
     class: "link pad-delete",
   });
@@ -156,7 +159,7 @@ export function openWritePad(
         h("small", {}, options.where),
       ),
       h("div", { class: "pad-tabs", role: "tablist" }, writeTab, typeTab),
-      done,
+      h("div", { class: "pad-actions" }, save, done),
     ),
     inkTools,
     paper,
@@ -503,13 +506,74 @@ export function openWritePad(
       });
     return saving;
   };
+  /** The Save button says whether there is anything new to save. */
+  const showSaved = (saved: boolean) => {
+    save.textContent = saved ? "Saved ✓" : "Save";
+    save.classList.toggle("saved", saved);
+  };
   function edited() {
+    showSaved(false);
     status.textContent = "…";
     window.clearTimeout(timer);
     timer = window.setTimeout(() => void keep(), 700);
   }
   text.addEventListener("input", edited);
   status.textContent = start.noteKey ? "In Zotero" : "";
+  showSaved(!!start.noteKey && start.sent === start.updated);
+
+  // ---- Save: to Zotero now, and keep writing ----
+  let sending: Promise<void> | undefined;
+  async function saveNow() {
+    if (sending) return sending;
+    sending = (async () => {
+      if (timer !== undefined || text.value !== summary.text) await keep();
+      await saving;
+      if (!hasWriting(summary)) {
+        toast("Write something first, then save.");
+        return;
+      }
+      if (summary.noteKey && summary.sent === summary.updated) {
+        showSaved(true);
+        status.textContent = "Saved to Zotero";
+        return;
+      }
+      save.disabled = true;
+      save.textContent = "Saving…";
+      status.textContent = "Saving to Zotero…";
+      const asSent = summary.updated;
+      try {
+        const sent = await sendSummary(summary);
+        // What Zotero now has; anything written meanwhile still waits.
+        summary = {
+          ...summary,
+          noteKey: sent.noteKey,
+          noteVersion: sent.noteVersion,
+          imageKey: sent.imageKey,
+          imageInk: sent.imageInk,
+          sent: sent.sent,
+          problem: undefined,
+        };
+        const copy = summary;
+        saving = saving.then(() => keepSummaryInk(copy)).catch(() => undefined);
+        await saving;
+        const untouched = timer === undefined && summary.updated === asSent;
+        status.textContent = `Saved to Zotero at ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+        showSaved(untouched && summary.sent === asSent);
+      } catch (error) {
+        const offline = error instanceof ZoteroError && error.offline;
+        status.textContent = offline
+          ? "No internet: kept on this iPad, goes to Zotero when you're back online"
+          : "Kept on this iPad, but Zotero didn't take it";
+        showSaved(false);
+        if (!offline)
+          toast(`Zotero didn't take it: ${(error as Error)?.message ?? error}`);
+      } finally {
+        save.disabled = false;
+        if (save.textContent === "Saving…") showSaved(false);
+      }
+    })().finally(() => (sending = undefined));
+    return sending;
+  }
 
   let closed = false;
   const shut = () => {
@@ -523,6 +587,7 @@ export function openWritePad(
   };
   async function close() {
     if (closed) return;
+    await sending;
     if (timer !== undefined || text.value !== summary.text) await keep();
     await saving;
     shut();
