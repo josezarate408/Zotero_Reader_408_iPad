@@ -8,6 +8,8 @@ import { button, h, toast } from "../dom";
 import {
   INK_COLORS,
   PAPER_WIDTH,
+  PEN_SIZES,
+  penSizeOf,
   drawEnd,
   drawSegment,
   drawStroke,
@@ -24,10 +26,10 @@ import {
   type Summary,
 } from "../summaries";
 import { ZoteroError } from "../zotero";
+import { penSize, setPenSize } from "../store";
 
 type Change = { add: Stroke } | { removed: { stroke: Stroke; at: number }[] };
 
-const PEN_SIZE = 3.2;
 const ERASER = 14;
 /** Contacts wider than this (CSS pixels) are a hand, not a fingertip. */
 const PALM = 44;
@@ -47,6 +49,7 @@ export function openWritePad(
 ): Pad {
   let summary: Summary = { ...start, strokes: [...start.strokes] };
   let color: string = INK_COLORS[0].color;
+  let sizeId = penSize();
   let erasing = false;
   const undo: Change[] = [];
 
@@ -70,6 +73,19 @@ export function openWritePad(
       title: c.label,
     });
     b.style.setProperty("--ink", c.color);
+    return b;
+  });
+  // Pen sizes: a dot as thick as the line it writes.
+  const sizeButtons = PEN_SIZES.map((p) => {
+    const b = button("", () => pickSize(p.id), {
+      class: "pad-size",
+      "aria-label": `${p.label} pen`,
+      title: p.label,
+    });
+    const dot = h("i", {});
+    const px = Math.max(3, Math.round(p.size * 1.7));
+    dot.style.width = dot.style.height = `${px}px`;
+    b.append(dot);
     return b;
   });
   const eraser = button("", () => setErasing(!erasing), {
@@ -100,6 +116,11 @@ export function openWritePad(
     "div",
     { class: "pad-ink-tools" },
     ...inkButtons,
+    h(
+      "span",
+      { class: "pad-sizes", role: "group", "aria-label": "Pen size" },
+      ...sizeButtons,
+    ),
     eraser,
     undoButton,
     finger,
@@ -186,7 +207,9 @@ export function openWritePad(
   const eraseAt = ([x, y]: InkPoint) => {
     for (let i = summary.strokes.length - 1; i >= 0; i--) {
       const s = summary.strokes[i];
-      if (!touches(s, x, y, ERASER)) continue;
+      // A bigger pen size makes a bigger eraser too.
+      if (!touches(s, x, y, ERASER * Math.sqrt(penSizeOf(sizeId) / 3.2)))
+        continue;
       erased.push({ stroke: s, at: i });
       summary.strokes.splice(i, 1);
     }
@@ -204,7 +227,7 @@ export function openWritePad(
       if (erased.length) redraw();
       return;
     }
-    stroke = { color, size: PEN_SIZE, points: [point] };
+    stroke = { color, size: penSizeOf(sizeId), points: [point] };
   });
   canvas.addEventListener("pointermove", (e) => {
     if (e.pointerId !== pointer) return;
@@ -330,6 +353,13 @@ export function openWritePad(
     color = c;
     setErasing(false);
   }
+  function pickSize(id: string) {
+    sizeId = id;
+    setPenSize(id);
+    sizeButtons.forEach((b, i) =>
+      b.setAttribute("aria-pressed", String(PEN_SIZES[i].id === id)),
+    );
+  }
   function setErasing(on: boolean) {
     erasing = on;
     eraser.setAttribute("aria-pressed", String(on));
@@ -364,6 +394,7 @@ export function openWritePad(
     if (name === "type") text.focus();
   }
   setErasing(false);
+  pickSize(sizeId);
   setFinger(fingerWrites);
   mode(start.strokes.length || !start.text ? "write" : "type");
 

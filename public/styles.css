@@ -1691,3 +1691,34 @@ button.link {
     display: none;
   }
 }
+.pad-ink-tools {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.pad-sizes {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+.pad-size {
+  width: 34px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+}
+.pad-size i {
+  display: block;
+  border-radius: 50%;
+  background: var(--ink, #222);
+}
+.pad-size[aria-pressed="true"] {
+  background: var(--panel);
+  box-shadow: 0 0 0 1.5px var(--accent);
+}

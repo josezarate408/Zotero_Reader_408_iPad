@@ -17,6 +17,17 @@ export const INK_COLORS = [
   { id: "red", color: "#c62828", label: "Red" },
 ] as const;
 
+/** Pen sizes, as the pen's middle width in paper units (page = 1000). */
+export const PEN_SIZES = [
+  { id: "fine", size: 2, label: "Fine" },
+  { id: "medium", size: 3.2, label: "Medium" },
+  { id: "bold", size: 5, label: "Bold" },
+  { id: "marker", size: 8.5, label: "Marker" },
+] as const;
+export type PenSizeId = (typeof PEN_SIZES)[number]["id"];
+export const penSizeOf = (id: string) =>
+  (PEN_SIZES.find((p) => p.id === id) ?? PEN_SIZES[1]).size;
+
 /** The pen's width at a point: firmer pressure writes thicker. */
 export function widthAt(stroke: Stroke, pressure: number): number {
   const p = pressure > 0 ? Math.min(1, pressure) : 0.5;

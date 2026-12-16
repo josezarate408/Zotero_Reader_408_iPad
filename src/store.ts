@@ -216,6 +216,13 @@ export function textSize(): number {
 export function setTextSize(n: number): void {
   write("textSize", n === 1 ? "" : String(n));
 }
+/** The writing pad's pen size (fine, medium, bold or marker). */
+export function penSize(): string {
+  return get("penSize") || "medium";
+}
+export function setPenSize(id: string): void {
+  write("penSize", id === "medium" ? "" : id);
+}
 /** Battery saver: pages drawn at a lower resolution. */
 export function batterySaver(): boolean {
   return get("batterySaver") === "on";
