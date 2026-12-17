@@ -44,6 +44,8 @@ const RESTING_MS = 600;
 const MORE = 700;
 /** After the Pencil rests this long on the last lines, the paper moves up. */
 const FOLLOW_MS = 1100;
+/** Quiet this long after writing: the summary goes to Zotero by itself. */
+const AUTO_SEND_MS = 20000;
 
 let fingerWrites = false;
 
@@ -512,6 +514,7 @@ export function openWritePad(
     save.classList.toggle("saved", saved);
   };
   function edited() {
+    sendSoon();
     showSaved(false);
     status.textContent = "…";
     window.clearTimeout(timer);
@@ -523,13 +526,30 @@ export function openWritePad(
 
   // ---- Save: to Zotero now, and keep writing ----
   let sending: Promise<void> | undefined;
-  async function saveNow() {
+  /** Sends to Zotero by itself a little after you stop writing, so the
+   * note shows on the Mac without tapping Save. */
+  let autoSend = 0;
+  const sendSoon = () => {
+    window.clearTimeout(autoSend);
+    autoSend = window.setTimeout(() => {
+      if (closed || penDown || pointer >= 0) return sendSoon();
+      if (navigator.onLine) void saveNow(true);
+    }, AUTO_SEND_MS);
+  };
+  // Leaving the app (home screen, another app): send what is written now.
+  const onHide = () => {
+    if (document.visibilityState === "hidden" && navigator.onLine)
+      void saveNow(true);
+  };
+  document.addEventListener("visibilitychange", onHide);
+  async function saveNow(quiet = false) {
     if (sending) return sending;
+    window.clearTimeout(autoSend);
     sending = (async () => {
       if (timer !== undefined || text.value !== summary.text) await keep();
       await saving;
       if (!hasWriting(summary)) {
-        toast("Write something first, then save.");
+        if (!quiet) toast("Write something first, then save.");
         return;
       }
       if (summary.noteKey && summary.sent === summary.updated) {
@@ -566,7 +586,10 @@ export function openWritePad(
           : "Kept on this iPad, but Zotero didn't take it";
         showSaved(false);
         if (!offline)
-          toast(`Zotero didn't take it: ${(error as Error)?.message ?? error}`);
+          if (!quiet)
+            toast(
+              `Zotero didn't take it: ${(error as Error)?.message ?? error}`,
+            );
       } finally {
         save.disabled = false;
         if (save.textContent === "Saving…") showSaved(false);
@@ -579,6 +602,8 @@ export function openWritePad(
   const shut = () => {
     closed = true;
     window.clearTimeout(follow);
+    window.clearTimeout(autoSend);
+    document.removeEventListener("visibilitychange", onHide);
     stopGuard();
     resizer.disconnect();
     pad.remove();

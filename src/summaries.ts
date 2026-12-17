@@ -25,6 +25,9 @@ export type Summary = {
   attachmentKey: string;
   /** The paper the note goes under (none for a PDF on its own). */
   parentKey?: string;
+  /** The PDF's collections: a summary of a PDF with no parent item goes
+   * there, so it shows beside the PDF on the Mac. */
+  collections?: string[];
   /** "Morgan 2021", for the note's last line. */
   paper: string;
   title: string;
@@ -189,7 +192,22 @@ export function sendSummary(summary: Summary): Promise<Summary> {
 }
 
 async function send(summary: Summary): Promise<Summary> {
-  const s = { ...summary };
+  // Sends wait in line: one queued earlier may have sent this already, or
+  // made its note. Start from what is stored, so no second note is made.
+  const stored = (await summariesFor(summary.attachmentKey)).find(
+    (x) => x.id === summary.id,
+  );
+  if (stored?.sent !== undefined && stored.sent >= summary.updated)
+    return stored;
+  const s = stored?.noteKey
+    ? {
+        ...summary,
+        noteKey: stored.noteKey,
+        noteVersion: stored.noteVersion,
+        imageKey: stored.imageKey,
+        imageInk: stored.imageInk,
+      }
+    : { ...summary };
   const version = s.updated;
   const ink = s.strokes.some((k) => k.points.length)
     ? md5(new TextEncoder().encode(JSON.stringify(s.strokes)))
@@ -209,7 +227,7 @@ async function send(summary: Summary): Promise<Summary> {
     });
   try {
     if (!s.noteKey) {
-      const note = await createNote(s.parentKey, html());
+      const note = await createNote(s.parentKey, html(), s.collections);
       s.noteKey = note.key;
       s.noteVersion = note.version;
       s.imageKey = undefined;

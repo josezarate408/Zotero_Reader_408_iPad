@@ -653,6 +653,7 @@ export async function openReader(
     return newSummary({
       attachmentKey: paper.attachment.key,
       parentKey: paper.parent?.key,
+      collections: paper.parent ? undefined : paper.attachment.data.collections,
       paper: paperName,
       title: summaryTitle({ chapter: c?.title, pageLabel }),
       chapter: c?.title,

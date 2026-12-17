@@ -554,10 +554,15 @@ export async function sendWaitingChanges(): Promise<number> {
 export function createNote(
   parentKey: string | undefined,
   html: string,
+  collections?: string[],
 ): Promise<Item> {
   return postItem({
     itemType: "note",
-    ...(parentKey ? { parentItem: parentKey } : {}),
+    ...(parentKey
+      ? { parentItem: parentKey }
+      : collections?.length
+        ? { collections }
+        : {}),
     note: html,
     tags: [],
     relations: {},
