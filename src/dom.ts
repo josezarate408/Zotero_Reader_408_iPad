@@ -57,7 +57,7 @@ export function errorText(
 
 /** A short message at the bottom of the screen. */
 let toastTimer: number | undefined;
-export function toast(message: string): void {
+export function toast(message: string, ms = 3500): void {
   let el = document.getElementById("toast");
   if (!el) {
     el = h("div", { id: "toast", role: "status" });
@@ -66,7 +66,7 @@ export function toast(message: string): void {
   el.textContent = message;
   el.classList.add("show");
   window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => el!.classList.remove("show"), 3500);
+  toastTimer = window.setTimeout(() => el!.classList.remove("show"), ms);
 }
 
 /** Children for replaceChildren, leaving out the empty ones. */

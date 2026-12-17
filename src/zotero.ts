@@ -550,6 +550,34 @@ export async function sendWaitingChanges(): Promise<number> {
 // "embedded image" attachment whose parent is the note). These are sent
 // straight away; summaries.ts keeps them on the iPad and retries.
 
+let notesChecked: Promise<void> | undefined;
+/**
+ * Zotero keys have a separate "Allow notes access" switch: without it,
+ * every note is refused. Checked once, with a message that says the fix.
+ */
+export function checkNotesAccess(): Promise<void> {
+  notesChecked ??= (async () => {
+    const response = await request("/keys/current", {});
+    const info = (await response.json()) as {
+      access?: { user?: { notes?: boolean; write?: boolean } };
+    };
+    if (!info.access?.user?.notes || !info.access.user.write)
+      throw new ZoteroError(NO_NOTES, 403);
+  })().catch((error) => {
+    notesChecked = undefined;
+    throw error;
+  });
+  return notesChecked;
+}
+/** The collections an item is in (a PDF with no parent item). */
+export async function collectionsOf(key: string): Promise<string[]> {
+  const response = await request(`${user()}/items/${key}`);
+  const item = (await response.json()) as Item;
+  return item.data.collections ?? [];
+}
+export const NO_NOTES =
+  "Your Zotero API key can't save notes. At zotero.org/settings/keys, edit the key this app uses and turn on “Allow notes access” and “Allow write access”.";
+
 /** Creates a note (under the paper when it has one). */
 export function createNote(
   parentKey: string | undefined,
@@ -569,13 +597,20 @@ export function createNote(
   } as Partial<ItemData>);
 }
 
-/** Replaces a note's text; returns its new version. */
+/** Replaces a note's text; returns its new version. A note with no parent
+ * is also kept in the PDF's collections, so it shows beside the PDF. */
 export function updateNote(
   key: string,
   version: number,
   html: string,
+  collections?: string[],
 ): Promise<number> {
-  return withLatest(key, version, (v) => patchItem(key, v, { note: html }));
+  return withLatest(key, version, (v) =>
+    patchItem(key, v, {
+      note: html,
+      ...(collections?.length ? { collections } : {}),
+    } as Partial<ItemData>),
+  );
 }
 
 /** Deletes an item now (an old handwriting picture); gone already is fine. */

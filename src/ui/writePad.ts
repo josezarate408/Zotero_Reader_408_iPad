@@ -26,7 +26,7 @@ import {
   sendSummary,
   type Summary,
 } from "../summaries";
-import { ZoteroError } from "../zotero";
+import { NO_NOTES, ZoteroError } from "../zotero";
 import { penSize, setPenSize } from "../store";
 
 /** A pen stroke added, or the strokes as they were before an erase. */
@@ -526,6 +526,7 @@ export function openWritePad(
 
   // ---- Save: to Zotero now, and keep writing ----
   let sending: Promise<void> | undefined;
+  let toldNoNotes = false;
   /** Sends to Zotero by itself a little after you stop writing, so the
    * note shows on the Mac without tapping Save. */
   let autoSend = 0;
@@ -581,11 +582,18 @@ export function openWritePad(
         showSaved(untouched && summary.sent === asSent);
       } catch (error) {
         const offline = error instanceof ZoteroError && error.offline;
+        const message = String((error as Error)?.message ?? error);
         status.textContent = offline
           ? "No internet: kept on this iPad, goes to Zotero when you're back online"
-          : "Kept on this iPad, but Zotero didn't take it";
+          : message === NO_NOTES
+            ? "Not in Zotero yet: your Zotero key can't save notes (see the message)"
+            : "Kept on this iPad, but Zotero didn't take it";
         showSaved(false);
-        if (!offline)
+        // This one needs you to change a setting: say so even unasked.
+        if (message === NO_NOTES && !toldNoNotes) {
+          toldNoNotes = true;
+          toast(NO_NOTES, 12000);
+        } else if (!offline)
           if (!quiet)
             toast(
               `Zotero didn't take it: ${(error as Error)?.message ?? error}`,

@@ -15,6 +15,8 @@ import {
 } from "./shared/ink";
 import {
   ZoteroError,
+  checkNotesAccess,
+  collectionsOf,
   createNote,
   deleteNow,
   updateNote,
@@ -264,6 +266,12 @@ async function sendPaper(
   const versions = new Map(written.map((x) => [x.id, x.updated]));
   const first = written.at(0)!;
   try {
+    await checkNotesAccess();
+    // Written before summaries knew the PDF's collections: look them up.
+    if (!first.parentKey && !first.collections?.length)
+      first.collections = await collectionsOf(attachmentKey).catch(
+        () => undefined,
+      );
     if (!noteKey) {
       const note = await createNote(
         first.parentKey,
@@ -333,7 +341,12 @@ async function sendPaper(
     }
     const html = paperNoteHTML({ paper: first.paper, sections });
     try {
-      noteVersion = await updateNote(noteKey, noteVersion, html);
+      noteVersion = await updateNote(
+        noteKey,
+        noteVersion,
+        html,
+        first.parentKey ? undefined : first.collections,
+      );
     } catch (error) {
       // The note was deleted in Zotero: write it again from here.
       if (error instanceof ZoteroError && error.status === 404 && !force) {
