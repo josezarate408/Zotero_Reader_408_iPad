@@ -5,7 +5,8 @@ import {
   hasWriting,
   inkBottom,
   md5,
-  summaryNoteHTML,
+  inReadingOrder,
+  paperNoteHTML,
   summaryTitle,
   touches,
   widthAt,
@@ -100,15 +101,29 @@ test("the note has the title, typed text and the handwriting image", () => {
   const title = summaryTitle({ chapter: "Chapter 3: Values", pageLabel: "57" });
   assert.equal(title, "Summary · Chapter 3: Values (p. 57)");
   assert.equal(summaryTitle({ pageLabel: "4" }), "Summary · p. 4");
-  const html = summaryNoteHTML({
-    title,
-    text: "First idea <b>\nsame para\n\nSecond",
-    imageKey: "ABCD1234",
-    imageWidth: 700,
-    imageHeight: 420.4,
-    day: "16 Dec 2026",
+  const html = paperNoteHTML({
     paper: "Morgan 2021",
+    sections: [
+      {
+        title,
+        text: "First idea <b>\nsame para\n\nSecond",
+        imageKey: "ABCD1234",
+        imageWidth: 700,
+        imageHeight: 420.4,
+        day: "16 Dec 2026",
+      },
+      {
+        title: "Summary · p. 80",
+        text: "",
+        imageKey: "EFGH5678",
+        day: "17 Dec 2026",
+      },
+    ],
   });
+  assert.match(
+    html,
+    /^<div data-schema-version="9"><h1>My summaries · Morgan 2021<\/h1>/,
+  );
   assert.match(html, /<h2>Summary · Chapter 3: Values \(p\. 57\)<\/h2>/);
   assert.match(
     html,
@@ -118,11 +133,16 @@ test("the note has the title, typed text and the handwriting image", () => {
     html,
     /<img data-attachment-key="ABCD1234" width="700" height="420">/,
   );
-  assert.match(html, /Morgan 2021/);
-  assert.doesNotMatch(
-    summaryNoteHTML({ title, text: "", day: "x", paper: "y" }),
-    /<img/,
-  );
+  // Both summaries in the one note, in order.
+  assert.ok(html.indexOf("ABCD1234") < html.indexOf("EFGH5678"));
+  assert.equal(html.match(/<h2>/g).length, 2);
+  const order = inReadingOrder([
+    { id: "c", chapterStart: 40, pageIndex: 45, created: 1 },
+    { id: "a", chapterStart: 0, pageIndex: 9, created: 3 },
+    { id: "b", chapterStart: 0, pageIndex: 9, created: 5 },
+    { id: "d", pageIndex: 12, created: 2 },
+  ]).map((x) => x.id);
+  assert.deepEqual(order, ["a", "b", "d", "c"]);
 });
 
 test("the eraser takes out only the part it rubs, leaving both ends", async () => {

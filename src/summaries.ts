@@ -8,8 +8,9 @@ import {
   drawStroke,
   hasWriting,
   inkBottom,
+  inReadingOrder,
   md5,
-  summaryNoteHTML,
+  paperNoteHTML,
   type Stroke,
 } from "./shared/ink";
 import {
@@ -112,13 +113,26 @@ export async function keepSummaryInk(summary: Summary): Promise<void> {
   changed();
 }
 
-/** Forgets a summary here and deletes its note in Zotero. */
+/**
+ * Forgets a summary here. In Zotero it leaves the paper's one note: the
+ * note is written again without it, or deleted when it was the last one.
+ */
 export async function removeSummary(summary: Summary): Promise<void> {
   await run("readwrite", (s) => s.delete(summary.id));
   changed();
-  if (summary.noteKey)
-    // Zotero deletes the note's picture with it.
+  if (!summary.noteKey) return;
+  const rest = (await summariesFor(summary.attachmentKey)).filter(hasWriting);
+  if (rest.length) {
+    await queue(() => sendPaper(summary.attachmentKey, undefined, true)).catch(
+      () => undefined,
+    );
+    if (summary.imageKey)
+      await deleteNow(summary.imageKey).catch(() => undefined);
+  } else {
+    if (summary.imageKey)
+      await deleteNow(summary.imageKey).catch(() => undefined);
     await deleteNow(summary.noteKey).catch(() => undefined);
+  }
 }
 
 export function newSummary(
@@ -176,129 +190,188 @@ const day = (t: number) =>
     year: "numeric",
   });
 
-let busy = Promise.resolve();
-/**
- * Sends one summary to Zotero: the note first (so the picture has a note to
- * belong to), then the picture if the ink changed, then the note's text
- * pointing at the picture. One at a time.
- */
-export function sendSummary(summary: Summary): Promise<Summary> {
-  const job = busy.then(() => send(summary));
-  busy = job.then(
-    () => undefined,
-    () => undefined,
-  );
+let busy: Promise<unknown> = Promise.resolve();
+/** Zotero work runs one job at a time, so two sends never race. */
+function queue<T>(work: () => Promise<T>): Promise<T> {
+  const job = busy.then(work);
+  busy = job.catch(() => undefined);
   return job;
 }
 
-async function send(summary: Summary): Promise<Summary> {
-  // Sends wait in line: one queued earlier may have sent this already, or
-  // made its note. Start from what is stored, so no second note is made.
-  const stored = (await summariesFor(summary.attachmentKey)).find(
-    (x) => x.id === summary.id,
-  );
-  if (stored?.sent !== undefined && stored.sent >= summary.updated)
-    return stored;
-  const s = stored?.noteKey
-    ? {
-        ...summary,
-        noteKey: stored.noteKey,
-        noteVersion: stored.noteVersion,
-        imageKey: stored.imageKey,
-        imageInk: stored.imageInk,
-      }
-    : { ...summary };
-  const version = s.updated;
-  const ink = s.strokes.some((k) => k.points.length)
+/**
+ * Sends a summary to Zotero. Each paper or book has ONE note holding all
+ * its summaries, so this writes that whole note again with this one in it.
+ */
+export function sendSummary(summary: Summary): Promise<Summary> {
+  return queue(async () => {
+    const all = await sendPaper(summary.attachmentKey, summary);
+    return all.find((x) => x.id === summary.id) ?? summary;
+  });
+}
+
+/** Merges fields into the stored copy (written on meanwhile? that stays). */
+async function store(
+  id: string,
+  attachmentKey: string,
+  fields: Partial<Summary>,
+): Promise<Summary | undefined> {
+  const latest = (await summariesFor(attachmentKey)).find((x) => x.id === id);
+  if (!latest) return undefined; // deleted meanwhile: it stays deleted
+  const merged = { ...latest, ...fields };
+  await keepSummaryInk(merged);
+  return merged;
+}
+
+const inkOf = (s: Summary) =>
+  s.strokes.some((k) => k.points.length)
     ? md5(new TextEncoder().encode(JSON.stringify(s.strokes)))
     : "";
-  let size = { width: 0, height: 0 };
-  const html = (imageKey?: string) =>
-    summaryNoteHTML({
-      title: s.title,
-      text: s.text,
-      imageKey,
-      // Shown at a comfortable reading size in Zotero's notes.
-      imageWidth: imageKey ? 640 : undefined,
-      imageHeight:
-        imageKey && size.width ? (640 * size.height) / size.width : undefined,
-      day: day(s.created),
-      paper: s.paper,
-    });
+
+/**
+ * Writes the paper's one note: creates it if needed, uploads the pictures
+ * whose ink changed, then the note's text with every summary in reading
+ * order. Summaries that each had their own note before are moved into it,
+ * and their old notes deleted.
+ */
+async function sendPaper(
+  attachmentKey: string,
+  given?: Summary,
+  force = false,
+): Promise<Summary[]> {
+  let list = await summariesFor(attachmentKey);
+  if (given) {
+    const i = list.findIndex((x) => x.id === given.id);
+    if (i >= 0 && given.updated > list.at(i)!.updated) list[i] = given;
+  }
+  const written = inReadingOrder(list.filter(hasWriting));
+  if (!written.length) return list;
+  // The note: the one the first-written summary is in.
+  const owner = [...written]
+    .filter((x) => x.noteKey)
+    .sort((a, b) => a.created - b.created)
+    .at(0);
+  let noteKey = owner?.noteKey;
+  let noteVersion = owner?.noteVersion ?? 0;
+  const strays = new Set(
+    list.map((x) => x.noteKey).filter((k): k is string => !!k && k !== noteKey),
+  );
+  if (
+    !force &&
+    !strays.size &&
+    !written.some((x) => x.sent !== x.updated || x.noteKey !== noteKey)
+  )
+    return list;
+  const versions = new Map(written.map((x) => [x.id, x.updated]));
+  const first = written.at(0)!;
   try {
-    if (!s.noteKey) {
-      const note = await createNote(s.parentKey, html(), s.collections);
-      s.noteKey = note.key;
-      s.noteVersion = note.version;
-      s.imageKey = undefined;
-      s.imageInk = undefined;
-      await keepSummaryInk(s);
-    }
-    const old = s.imageKey;
-    if (ink && ink !== s.imageInk) {
-      const picture = await inkPicture(s.strokes);
-      size = picture;
-      s.imageKey = await uploadNoteImage(
-        s.noteKey,
-        picture.png,
-        md5(picture.png),
+    if (!noteKey) {
+      const note = await createNote(
+        first.parentKey,
+        paperNoteHTML({ paper: first.paper, sections: [] }),
+        first.collections,
       );
-      s.imageInk = ink;
-    } else if (!ink) {
-      s.imageKey = undefined;
-      s.imageInk = undefined;
-    } else if (s.imageKey) {
-      size = pictureSize(s.strokes);
+      noteKey = note.key;
+      noteVersion = note.version;
     }
+    const oldImages: string[] = [];
+    // Every summary now belongs to this note (kept at once: no second note
+    // is made if something below fails).
+    for (const x of written) {
+      if (x.noteKey === noteKey) continue;
+      // Its picture belonged to an old note: it is uploaded again here.
+      if (x.imageKey) oldImages.push(x.imageKey);
+      x.noteKey = noteKey;
+      x.imageKey = undefined;
+      x.imageInk = undefined;
+      await store(x.id, attachmentKey, {
+        noteKey,
+        noteVersion,
+        imageKey: undefined,
+        imageInk: undefined,
+      });
+    }
+    // A summary rubbed out entirely leaves the note with its picture.
+    for (const x of list)
+      if (!hasWriting(x) && x.imageKey) {
+        oldImages.push(x.imageKey);
+        await store(x.id, attachmentKey, {
+          imageKey: undefined,
+          imageInk: undefined,
+        });
+      }
+    const sections = [];
+    for (const x of written) {
+      const ink = inkOf(x);
+      if (ink && ink !== x.imageInk) {
+        const picture = await inkPicture(x.strokes);
+        if (x.imageKey) oldImages.push(x.imageKey);
+        x.imageKey = await uploadNoteImage(
+          noteKey,
+          picture.png,
+          md5(picture.png),
+        );
+        x.imageInk = ink;
+        await store(x.id, attachmentKey, {
+          imageKey: x.imageKey,
+          imageInk: ink,
+        });
+      } else if (!ink && x.imageKey) {
+        oldImages.push(x.imageKey);
+        x.imageKey = undefined;
+        x.imageInk = undefined;
+      }
+      const size = pictureSize(x.strokes);
+      sections.push({
+        title: x.title,
+        text: x.text,
+        imageKey: x.imageKey,
+        // Shown at a comfortable reading size in Zotero's notes.
+        imageWidth: x.imageKey ? 640 : undefined,
+        imageHeight: x.imageKey ? (640 * size.height) / size.width : undefined,
+        day: day(x.created),
+      });
+    }
+    const html = paperNoteHTML({ paper: first.paper, sections });
     try {
-      s.noteVersion = await updateNote(
-        s.noteKey,
-        s.noteVersion ?? 0,
-        html(s.imageKey),
-      );
+      noteVersion = await updateNote(noteKey, noteVersion, html);
     } catch (error) {
       // The note was deleted in Zotero: write it again from here.
-      if (error instanceof ZoteroError && error.status === 404) {
-        s.noteKey = undefined;
-        s.imageKey = undefined;
-        s.imageInk = undefined;
-        await keepSummaryInk(s);
-        return send(s);
+      if (error instanceof ZoteroError && error.status === 404 && !force) {
+        for (const x of list)
+          await store(x.id, attachmentKey, {
+            noteKey: undefined,
+            noteVersion: undefined,
+            imageKey: undefined,
+            imageInk: undefined,
+          });
+        return sendPaper(attachmentKey, undefined, true);
       }
       throw error;
     }
-    if (old && old !== s.imageKey) void deleteNow(old).catch(() => undefined);
-    // Written on since this send began? Then it still waits.
-    const latest = (await summariesFor(s.attachmentKey)).find(
-      (x) => x.id === s.id,
-    );
-    const merged: Summary = {
-      ...(latest ?? s),
-      noteKey: s.noteKey,
-      noteVersion: s.noteVersion,
-      imageKey: s.imageKey,
-      imageInk: s.imageInk,
-      sent: version,
-      problem: undefined,
-    };
-    // Deleted meanwhile? Then it stays deleted here.
-    if (latest) await keepSummaryInk(merged);
-    return merged;
+    for (const key of oldImages) void deleteNow(key).catch(() => undefined);
+    for (const key of strays) void deleteNow(key).catch(() => undefined);
+    const out: Summary[] = [];
+    for (const x of list) {
+      const done = hasWriting(x)
+        ? await store(x.id, attachmentKey, {
+            noteKey,
+            noteVersion,
+            imageKey: x.imageKey,
+            imageInk: x.imageInk,
+            sent: versions.get(x.id),
+            problem: undefined,
+          })
+        : x;
+      if (done) out.push(done);
+    }
+    return out;
   } catch (error) {
     const offline = error instanceof ZoteroError && error.offline;
-    // Keep the newest writing, and the note it already has in Zotero.
-    const latest = await summariesFor(s.attachmentKey)
-      .then((all) => all.find((x) => x.id === s.id))
-      .catch(() => undefined);
-    const kept = {
-      ...(latest ?? s),
-      noteKey: s.noteKey,
-      noteVersion: s.noteVersion,
-      imageKey: s.imageKey,
-      imageInk: s.imageInk,
-      problem: offline ? undefined : String((error as Error)?.message ?? error),
-    };
-    await keepSummaryInk(kept).catch(() => undefined);
+    if (!offline)
+      for (const x of written)
+        await store(x.id, attachmentKey, {
+          problem: String((error as Error)?.message ?? error),
+        }).catch(() => undefined);
     throw error;
   }
 }
@@ -313,14 +386,16 @@ function pictureSize(strokes: Stroke[]) {
 
 /** Sends every summary still waiting (after being offline). */
 export async function sendWaitingSummaries(): Promise<number> {
-  let sent = 0;
-  for (const s of (await allSummaries()).filter(isWaiting)) {
+  const waiting = (await allSummaries()).filter(isWaiting);
+  const papers = new Map<string, Summary>();
+  for (const s of waiting) papers.set(s.attachmentKey, s);
+  for (const s of papers.values()) {
     try {
       await sendSummary(s);
-      sent++;
     } catch (error) {
-      if (error instanceof ZoteroError && error.offline) break;
+      if (error instanceof ZoteroError && error.offline) return 0;
     }
   }
-  return sent;
+  const left = (await allSummaries()).filter(isWaiting).length;
+  return waiting.length - left;
 }

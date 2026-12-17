@@ -175,7 +175,8 @@ export function summaryTitle(where: {
  * The Zotero note for a summary: its title, what was typed, and the
  * handwriting as an image Zotero keeps with the note (by its key).
  */
-export function summaryNoteHTML(summary: {
+/** One summary's part of the paper's note. */
+export type NoteSection = {
   title: string;
   text: string;
   imageKey?: string;
@@ -183,20 +184,41 @@ export function summaryNoteHTML(summary: {
   imageHeight?: number;
   /** "16 Dec 2026" */
   day: string;
+};
+
+/**
+ * The ONE note a paper or book gets in Zotero: every summary you wrote for
+ * it, in reading order, each with its heading, typed words and handwriting.
+ */
+export function paperNoteHTML(note: {
   paper: string;
+  sections: NoteSection[];
 }): string {
-  const parts = [`<h2>${escape(summary.title)}</h2>`];
-  for (const para of summary.text.split(/\n{2,}/))
-    if (para.trim())
-      parts.push(`<p>${escape(para.trim()).replace(/\n/g, "<br>")}</p>`);
-  if (summary.imageKey)
-    parts.push(
-      `<p><img data-attachment-key="${escape(summary.imageKey)}"${summary.imageWidth ? ` width="${Math.round(summary.imageWidth)}"` : ""}${summary.imageHeight ? ` height="${Math.round(summary.imageHeight)}"` : ""}></p>`,
-    );
-  parts.push(
-    `<p><em>Written by hand on the iPad, ${escape(summary.day)}, while reading ${escape(summary.paper)}.</em></p>`,
-  );
+  const parts = [`<h1>My summaries · ${escape(note.paper)}</h1>`];
+  for (const section of note.sections) {
+    parts.push(`<h2>${escape(section.title)}</h2>`);
+    for (const para of section.text.split(/\n{2,}/))
+      if (para.trim())
+        parts.push(`<p>${escape(para.trim()).replace(/\n/g, "<br>")}</p>`);
+    if (section.imageKey)
+      parts.push(
+        `<p><img data-attachment-key="${escape(section.imageKey)}"${section.imageWidth ? ` width="${Math.round(section.imageWidth)}"` : ""}${section.imageHeight ? ` height="${Math.round(section.imageHeight)}"` : ""}></p>`,
+      );
+    parts.push(`<p><em>Written on the iPad, ${escape(section.day)}.</em></p>`);
+  }
   return `<div data-schema-version="9">${parts.join("\n")}</div>`;
+}
+
+/** Reading order: by chapter, then page, then when it was started. */
+export function inReadingOrder<
+  T extends { chapterStart?: number; pageIndex: number; created: number },
+>(list: T[]): T[] {
+  return [...list].sort(
+    (a, b) =>
+      (a.chapterStart ?? a.pageIndex) - (b.chapterStart ?? b.pageIndex) ||
+      a.pageIndex - b.pageIndex ||
+      a.created - b.created,
+  );
 }
 
 /**

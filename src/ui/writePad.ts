@@ -618,7 +618,8 @@ export function openWritePad(
     shut();
     if (!hasWriting(summary)) {
       // Nothing written: leave nothing behind.
-      if (!start.noteKey) await removeSummary(summary).catch(() => undefined);
+      // (Already in Zotero? It leaves the paper's note too.)
+      await removeSummary(summary).catch(() => undefined);
       options.onClose(undefined);
       return;
     }
