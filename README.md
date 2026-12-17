@@ -49,6 +49,10 @@ With the Pencil, sweep over words to select them; drag it in a margin or between
 
 Mind maps and project maps, writing “Notes by section”, Focus mode, the eraser, trimming highlights and image boxes stay in the desktop plugin.
 
+### PDFs straight from Google Drive
+
+If a Zotero plugin on your Mac keeps your PDFs in a Google Drive folder (and the iPad's Files window doesn't show it), connect Google Drive in **Settings → 4. Google Drive**. It needs a free client ID from your own Google Cloud project, made once; the steps are on that page. Then a paper whose PDF isn't on the iPad yet opens straight from Drive: the app looks for the file with the name Zotero has for it, and if it can't tell which one, it lists the PDFs in your Zotero folder (and the folders inside it), closest names first, with a search box. The app only reads your Drive. Signing in lasts about an hour; after that, one tap signs in again. Each PDF is kept on the iPad once opened.
+
 ### PDFs from Google Drive (or anywhere in Files)
 
 Zotero's file storage only lets zotero.org itself download PDFs, so the first time you open a paper the app asks you to pick its PDF in the Files app: Google Drive (install the Google Drive app and turn on **Drive** under Files → Browse → ⋯ → Edit), iCloud Drive, OneDrive or On My iPad. Pick the same file you have in Zotero. The app keeps it on this iPad, so you only pick each paper once. Highlights are saved in Zotero, not in the file, so they appear on your Mac as usual. **Wrong PDF? Choose another** under the title replaces it, and **Settings → Reading** shows how many PDFs are kept and can remove them.

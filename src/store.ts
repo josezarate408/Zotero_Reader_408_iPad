@@ -285,3 +285,36 @@ export function storageBlocked(): boolean {
 export function setStorageBlocked(blocked: boolean): void {
   write("storageBlocked", blocked ? "1" : "");
 }
+
+/** Google Drive: your own Google Cloud client ID (not secret). */
+export function googleClientId(): string {
+  return get("googleClientId");
+}
+export function setGoogleClientId(id: string): void {
+  write("googleClientId", id.trim());
+}
+/** The Drive folder your Zotero plugin keeps PDFs in. */
+export function driveFolderName(): string {
+  return get("driveFolder") || "Zotero";
+}
+export function setDriveFolderName(name: string): void {
+  const n = name.trim();
+  write("driveFolder", n === "Zotero" ? "" : n);
+}
+/** Google's sign-in, good for about an hour (then a tap signs in again). */
+export function driveToken(): { token: string; expires: number } | undefined {
+  try {
+    const t = JSON.parse(get("driveToken") || "null") as {
+      token: string;
+      expires: number;
+    } | null;
+    return t?.token ? t : undefined;
+  } catch {
+    return undefined;
+  }
+}
+export function setDriveToken(
+  t: { token: string; expires: number } | undefined,
+): void {
+  write("driveToken", t ? JSON.stringify(t) : "");
+}

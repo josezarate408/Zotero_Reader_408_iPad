@@ -21,6 +21,7 @@ import {
   setBatterySaver,
 } from "../store";
 import { checkKey } from "../zotero";
+import { driveSection } from "./driveSettings";
 import { forgetAllPDFs, savedSummary } from "../pdfStore";
 
 /** A labelled on/off switch saved straight away. */
@@ -272,6 +273,7 @@ export function renderSettings(root: HTMLElement, done: () => void): void {
         ),
         savedLine,
       ),
+      driveSection(),
       h(
         "section",
         { class: "privacy" },
@@ -279,7 +281,7 @@ export function renderSettings(root: HTMLElement, done: () => void): void {
         h(
           "p",
           {},
-          "Your keys are saved only in this browser on this iPad. They are sent only to Zotero and to the AI service you chose, never anywhere else. Explain and Define send the selected passage and its page; Quiz me sends the paper's text.",
+          "Your keys are saved only in this browser on this iPad. They are sent only to Zotero and to the AI service you chose, never anywhere else. If you connect Google Drive, the app only reads your Drive, straight from Google. Explain and Define send the selected passage and its page; Quiz me sends the paper's text.",
         ),
       ),
       account ? button("Done", done, { class: "primary wide" }) : null,

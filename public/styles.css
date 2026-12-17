@@ -1777,3 +1777,67 @@ button:active:not(:disabled) {
   border-color: #a5d6a7;
   background: #f1f8f1;
 }
+.drive-button {
+  margin-top: 8px;
+}
+.drive-setup {
+  margin-top: 6px;
+}
+.drive-sheet {
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.drive-sheet input[type="search"] {
+  width: 100%;
+  font-size: 17px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.drive-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  min-height: 120px;
+  flex: 1;
+}
+.drive-file {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+.drive-file small {
+  color: var(--muted, #6b6b6b);
+}
+.drive-empty {
+  padding: 16px 8px;
+  color: var(--muted, #6b6b6b);
+}
+.drive-settings .steps li {
+  margin-bottom: 6px;
+}
+.drive-settings code {
+  user-select: all;
+  -webkit-user-select: all;
+  background: rgba(0, 0, 0, 0.06);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.drive-sheet h3,
+.drive-sheet .hint {
+  margin: 0;
+  padding: 0;
+}

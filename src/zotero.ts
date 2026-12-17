@@ -34,6 +34,8 @@ export type ItemData = {
   contentType?: string;
   linkMode?: string;
   filename?: string;
+  /** A linked file's place on the Mac (Zotero plugins that move PDFs). */
+  path?: string;
   note?: string;
   collections?: string[];
   annotationType?: string;

@@ -2,6 +2,8 @@
  * One paper: the PDF with your highlights (Read), its notes (Notes) and
  * Quiz me (Quiz).
  */
+import { chooseFromDrive, driveProblem, quietlyFromDrive } from "./drivePick";
+import { driveReady } from "../drive";
 import { button, errorText, h, toast } from "../dom";
 import { PDFView, type Heading, type Mark, type Selected } from "../pdfview";
 import { WORD_COLOR, definitionComment, isTerm } from "../shared/define";
@@ -560,7 +562,11 @@ export async function openReader(
   // Where you stopped on the Mac (Zotero syncs it), asked for while the
   // PDF loads.
   const fromMac = syncedPage(attachmentKey).catch(() => undefined);
-  const zoteroName = String(paper.attachment.data.filename ?? "");
+  const zoteroName = String(
+    paper.attachment.data.filename ||
+      (paper.attachment.data.path ?? "").split(/[\\/]/).pop() ||
+      "",
+  ).replace(/^attachments:/, "");
   let file: ArrayBuffer;
   let fromFiles = false;
   const saved = await savedPDF(attachmentKey);
@@ -586,7 +592,20 @@ export async function openReader(
         setStorageBlocked(true);
       // Zotero's storage could not be read from Safari: use the Files app,
       // once; the PDF is kept on this iPad for next time.
-      const picked = await pickPDF(status, errorText(error), zoteroName);
+      const picked =
+        (options.pick
+          ? undefined
+          : await quietlyFromDrive(zoteroName, (text) => {
+              status.className = "loading";
+              status.textContent = text;
+            })) ??
+        (await pickPDF(
+          status,
+          errorText(error),
+          zoteroName,
+          openSettings,
+          title,
+        ));
       file = picked.data;
       fromFiles = true;
       if (!(await savePDF(attachmentKey, picked.name, file.slice(0))))
@@ -1100,8 +1119,43 @@ function pickPDF(
   status: HTMLElement,
   reason: string,
   zoteroName: string,
+  openSettings: () => void,
+  title: string,
 ): Promise<{ name: string; data: ArrayBuffer }> {
   return new Promise((resolve) => {
+    // Straight from Google Drive (for PDFs a Zotero plugin moved there).
+    const say = (text: string) => (note.textContent = text);
+    const fromDrive = driveReady()
+      ? button(
+          "Open from Google Drive",
+          async () => {
+            fromDrive.disabled = true;
+            try {
+              const got = await chooseFromDrive(zoteroName, say, title);
+              if (got) {
+                if (
+                  zoteroName &&
+                  got.name.toLowerCase() !== zoteroName.toLowerCase() &&
+                  !confirm(
+                    `In Zotero this paper's file is “${zoteroName}”, and you chose “${got.name}”.\n\nOpen it anyway? Highlights only line up if it is the same version of the paper.`,
+                  )
+                ) {
+                  say("");
+                  return;
+                }
+                resolve(got);
+              }
+            } catch (error) {
+              say(driveProblem(error));
+            } finally {
+              fromDrive.disabled = false;
+            }
+          },
+          { class: "primary pick-button drive-button" },
+        )
+      : button("Set up Google Drive…", openSettings, {
+          class: "link drive-setup",
+        });
     const input = h("input", {
       type: "file",
       accept: "application/pdf,.pdf",
@@ -1133,6 +1187,7 @@ function pickPDF(
         "Open the PDF from Files",
         input,
       ),
+      fromDrive,
       h(
         "small",
         {},
