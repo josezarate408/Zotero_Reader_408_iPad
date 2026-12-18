@@ -1841,3 +1841,12 @@ button:active:not(:disabled) {
   margin: 0;
   padding: 0;
 }
+
+.drive-path {
+  margin: 0;
+  font-weight: 600;
+  color: var(--muted, #6b6b6b);
+}
+.drive-dim {
+  opacity: 0.55;
+}

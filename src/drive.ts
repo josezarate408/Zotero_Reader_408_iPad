@@ -9,6 +9,16 @@
  * in this browser.
  */
 import {
+  FOLDER_TYPE,
+  PDF_TYPE,
+  SHORTCUT_TYPE,
+  sortOut,
+  type DriveFile,
+  type DriveFolder,
+  type RawFile,
+} from "./shared/driveList";
+import {
+  driveFolderId,
   driveFolderName,
   driveToken,
   googleClientId,
@@ -18,21 +28,14 @@ import {
 const SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 const API = "https://www.googleapis.com/drive/v3";
 
-export type DriveFile = {
-  id: string;
-  name: string;
-  size?: string;
-  /** The folder it is in, for the list ("Zotero", "Zotero / Books"). */
-  where?: string;
-};
+export type { DriveFile, DriveFolder } from "./shared/driveList";
 
 export class DriveError extends Error {
-  constructor(
-    message: string,
-    /** Signing in again (a tap) would fix it. */
-    readonly signIn = false,
-  ) {
+  /** Signing in again (a tap) would fix it. */
+  readonly signIn: boolean;
+  constructor(message: string, signIn = false) {
     super(message);
+    this.signIn = signIn;
   }
 }
 
@@ -190,13 +193,14 @@ async function call(path: string, token?: string): Promise<Response> {
 const quote = (s: string) =>
   `'${s.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
 
-async function search(q: string, token?: string): Promise<DriveFile[]> {
-  const out: DriveFile[] = [];
+async function search(q: string, token?: string): Promise<RawFile[]> {
+  const out: RawFile[] = [];
   let page = "";
   for (let i = 0; i < 10; i++) {
     const params = new URLSearchParams({
       q,
-      fields: "nextPageToken,files(id,name,size)",
+      fields:
+        "nextPageToken,files(id,name,size,mimeType,shared,shortcutDetails(targetId,targetMimeType))",
       pageSize: "200",
       orderBy: "name",
       supportsAllDrives: "true",
@@ -204,7 +208,7 @@ async function search(q: string, token?: string): Promise<DriveFile[]> {
     });
     if (page) params.set("pageToken", page);
     const body = (await (await call(`/files?${params}`, token)).json()) as {
-      files?: DriveFile[];
+      files?: RawFile[];
       nextPageToken?: string;
     };
     out.push(...(body.files ?? []));
@@ -214,9 +218,33 @@ async function search(q: string, token?: string): Promise<DriveFile[]> {
   return out;
 }
 
-const PDF = "mimeType = 'application/pdf' and trashed = false";
-const FOLDER =
-  "mimeType = 'application/vnd.google-apps.folder' and trashed = false";
+const PDF = `mimeType = '${PDF_TYPE}' and trashed = false`;
+/** Folders, PDFs and shortcuts (a shortcut can point to either). */
+const ANY = `(mimeType = '${FOLDER_TYPE}' or mimeType = '${PDF_TYPE}' or mimeType = '${SHORTCUT_TYPE}') and trashed = false`;
+
+/** The top of the browser: My Drive, or the files shared with you. */
+export const MY_DRIVE = "root";
+export const SHARED_WITH_ME = "shared-with-me";
+
+/** What is in one folder: its folders and its PDFs. */
+export async function listFolder(
+  folderId: string,
+  token?: string,
+): Promise<{ folders: DriveFolder[]; pdfs: DriveFile[] }> {
+  const where =
+    folderId === SHARED_WITH_ME
+      ? "sharedWithMe"
+      : `${quote(folderId)} in parents`;
+  return sortOut(await search(`${where} and ${ANY}`, token));
+}
+
+/** Which Google account the app is signed in with (to check it's yours). */
+export async function driveAccount(token?: string): Promise<string> {
+  const body = (await (
+    await call("/about?fields=user(emailAddress,displayName)", token)
+  ).json()) as { user?: { emailAddress?: string; displayName?: string } };
+  return body.user?.emailAddress || body.user?.displayName || "";
+}
 
 /**
  * The PDF with this name (as Zotero has it), anywhere in your Drive.
@@ -242,23 +270,27 @@ export async function findPDF(
 /** Every PDF in your Zotero folder (and the folders inside it). */
 export async function zoteroFolderPDFs(token?: string): Promise<DriveFile[]> {
   const folderName = driveFolderName();
-  const roots = await search(
-    `name = ${quote(folderName)} and ${FOLDER}`,
-    token,
-  );
+  const chosen = driveFolderId();
+  const roots: DriveFolder[] = chosen
+    ? [{ id: chosen, name: folderName }]
+    : sortOut(
+        await search(
+          `name = ${quote(folderName)} and (mimeType = '${FOLDER_TYPE}' or mimeType = '${SHORTCUT_TYPE}') and trashed = false`,
+          token,
+        ),
+      ).folders;
   if (!roots.length)
     throw new DriveError(
-      `There is no folder called “${folderName}” in your Google Drive. Change the folder name in Settings → Google Drive.`,
+      `There is no folder called “${folderName}” in this Google account's Drive. Tap “Browse Drive” to find it.`,
     );
   const files: DriveFile[] = [];
   const queue = roots.map((r) => ({ id: r.id, where: r.name, depth: 0 }));
   for (let i = 0; i < queue.length && i < 60; i++) {
     const folder = queue.at(i)!;
-    const inside = `${quote(folder.id)} in parents`;
-    for (const f of await search(`${inside} and ${PDF}`, token))
-      files.push({ ...f, where: folder.where });
+    const { folders, pdfs } = await listFolder(folder.id, token);
+    for (const f of pdfs) files.push({ ...f, where: folder.where });
     if (folder.depth < 3)
-      for (const sub of await search(`${inside} and ${FOLDER}`, token))
+      for (const sub of folders)
         queue.push({
           id: sub.id,
           where: `${folder.where} / ${sub.name}`,

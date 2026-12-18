@@ -301,6 +301,13 @@ export function setDriveFolderName(name: string): void {
   const n = name.trim();
   write("driveFolder", n === "Zotero" ? "" : n);
 }
+/** The folder you tapped in “Browse Drive”, if any: used before the name. */
+export function driveFolderId(): string {
+  return get("driveFolderId");
+}
+export function setDriveFolderId(id: string): void {
+  write("driveFolderId", id);
+}
 /** Google's sign-in, good for about an hour (then a tap signs in again). */
 export function driveToken(): { token: string; expires: number } | undefined {
   try {

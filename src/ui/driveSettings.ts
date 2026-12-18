@@ -1,6 +1,7 @@
 /** Settings → Google Drive: your client ID, the folder, signing in. */
 import { button, h } from "../dom";
 import {
+  driveAccount,
   driveSignedIn,
   signInToDrive,
   signOutOfDrive,
@@ -9,10 +10,11 @@ import {
 import {
   driveFolderName,
   googleClientId,
+  setDriveFolderId,
   setDriveFolderName,
   setGoogleClientId,
 } from "../store";
-import { driveProblem } from "./drivePick";
+import { browseDrive, driveProblem } from "./drivePick";
 
 const link = (href: string, text: string) =>
   h("a", { href, target: "_blank", rel: "noopener" }, text);
@@ -33,7 +35,11 @@ export function driveSection(): HTMLElement {
     "aria-label": "Drive folder",
   });
   folder.value = driveFolderName();
-  folder.addEventListener("change", () => setDriveFolderName(folder.value));
+  folder.addEventListener("change", () => {
+    // A typed name replaces a folder chosen by browsing.
+    setDriveFolderId("");
+    setDriveFolderName(folder.value);
+  });
   const status = h("p", { class: "status", role: "status" });
   const showState = () => {
     status.className = "status";
@@ -43,6 +49,7 @@ export function driveSection(): HTMLElement {
         ? "Signed in: the app can open PDFs from your Drive."
         : "Set up. Tap Connect (or “Open from Google Drive” on a paper) to sign in.";
     disconnect.hidden = !googleClientId();
+    choose.hidden = !googleClientId();
   };
   const connect = button(
     "Connect",
@@ -55,16 +62,21 @@ export function driveSection(): HTMLElement {
         return;
       }
       setGoogleClientId(id);
-      setDriveFolderName(folder.value);
+      if (folder.value.trim() !== driveFolderName()) {
+        setDriveFolderId("");
+        setDriveFolderName(folder.value);
+      }
       connect.disabled = true;
       status.className = "status";
       status.textContent = "Signing in with Google…";
       try {
         await signInToDrive();
-        status.textContent = `Signed in. Looking for your “${driveFolderName()}” folder…`;
+        const who = await driveAccount().catch(() => "");
+        const as = who ? ` as ${who}` : "";
+        status.textContent = `Signed in${as}. Looking for your “${driveFolderName()}” folder…`;
         const pdfs = await zoteroFolderPDFs();
         status.className = "status ok";
-        status.textContent = `Connected: ${pdfs.length} PDF${pdfs.length === 1 ? "" : "s"} in your “${driveFolderName()}” folder.`;
+        status.textContent = `Connected${as}: ${pdfs.length} PDF${pdfs.length === 1 ? "" : "s"} in your “${driveFolderName()}” folder.`;
       } catch (error) {
         status.className = "status error";
         status.textContent = driveProblem(error);
@@ -75,6 +87,22 @@ export function driveSection(): HTMLElement {
     },
     { class: "primary" },
   );
+  const choose = button("Browse Drive…", async () => {
+    status.className = "status";
+    try {
+      const token = driveSignedIn() ? undefined : await signInToDrive();
+      const got = await browseDrive("folder", token);
+      if (!got || !("folder" in got)) return;
+      folder.value = got.folder.name;
+      status.textContent = `Looking in “${got.folder.name}”…`;
+      const pdfs = await zoteroFolderPDFs(token);
+      status.className = "status ok";
+      status.textContent = `Using “${got.folder.name}”: ${pdfs.length} PDF${pdfs.length === 1 ? "" : "s"} found.`;
+    } catch (error) {
+      status.className = "status error";
+      status.textContent = driveProblem(error);
+    }
+  });
   const disconnect = button("Disconnect", async () => {
     await signOutOfDrive();
     setGoogleClientId("");
@@ -141,7 +169,7 @@ export function driveSection(): HTMLElement {
     ),
     h("label", {}, "Client ID ", clientId),
     h("label", {}, "Folder your PDFs are in ", folder),
-    h("div", { class: "row" }, connect, disconnect),
+    h("div", { class: "row" }, connect, choose, disconnect),
     status,
     h(
       "p",
